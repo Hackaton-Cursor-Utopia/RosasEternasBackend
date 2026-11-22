@@ -14,6 +14,7 @@ from .config import get_config
 from .errors import register_error_handlers
 from .extensions import db, limiter, migrate
 from .security import register_security
+from . import models  # noqa: F401 - registra las tablas BORRADOR en db.metadata para Alembic
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = Path(
