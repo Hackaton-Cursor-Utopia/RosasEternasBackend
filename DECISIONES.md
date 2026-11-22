@@ -90,3 +90,29 @@
 - SPA servida por Flask fuera de `/api`.
 - Productos: no hay `DELETE`, se desactivan con `PUT {is_active:false}`.
 - **Estado.** Cerradas, sin impacto en BD/endpoints más allá de lo ya aprobado.
+
+---
+
+## Registro de construcción (Isai) — a partir del 22 nov 2026
+
+Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto, los modelos y `pey_client`/`pricing` (pasos 1.2–1.4 y 2.2). Ninguna toca BD ni contrato de endpoints expuesto; se registran por transparencia, no porque necesiten visto bueno de Ernesto/Leonardo.
+
+### Dockerfile y .dockerignore en la raíz del repo, no en backend/ — 22 nov 2026
+- **Contexto.** El Dockerfile de dos etapas necesita tanto `frontend/` (build de Vite) como `backend/` (imagen de Flask) en el mismo contexto de build.
+- **Decisión.** `Dockerfile` y `.dockerignore` viven en la raíz de `Rosas-Eternas-CoDi/`, no dentro de `backend/`.
+- **Porqué.** Un Dockerfile dentro de `backend/` no podría `COPY frontend/...` sin salir del contexto de build.
+
+### Blueprints registrados sin `url_prefix` — 22 nov 2026
+- **Contexto.** Algunos endpoints no comparten prefijo con el blueprint que los implementa según la sección 2 del diseño (`POST /api/uploads/image` vive en `products.py`; los QR imprimibles en `sales.py` responden en `/api/printable-qrs`, no en `/api/sales/printable-qrs`).
+- **Decisión.** Los 9 blueprints se registran sin `url_prefix`; cada ruta se declara con su path completo (`/api/...`) dentro de su propio archivo.
+- **Porqué.** Evita el conflicto de prefijos sin crear blueprints adicionales solo por eso.
+
+### `pricing.py`: redondeo "por renglón" fijado en la constante `ROUNDING` — 22 nov 2026
+- **Contexto.** D5 recomienda redondear por renglón sobre el precio unitario final, pero la decisión final de José (por renglón vs. por venta) sigue abierta.
+- **Decisión.** Se implementó únicamente la opción "por renglón" (`ROUNDING = "line"` en `app/services/pricing.py`). Si `ROUNDING` cambia a otro valor, `_calc_line` lanza `NotImplementedError` explícito en vez de calcular algo incorrecto.
+- **Estado.** **Propuesta - pendiente de confirmación de José.** Si José elige "por venta", solo cambia la constante y la función `_calc_line`; las pruebas de `test_pricing.py` que dependen del redondeo por renglón (`test_iva_por_renglon_350`, `test_express_precio_final`) se actualizan en ese momento.
+
+### Migración BORRADOR aplicada solo en Postgres local (Docker), nunca en Render — 22 nov 2026
+- **Contexto.** El paso 1.3 pide generar la migración baseline del ER v1 sin aplicarla a staging ni producción.
+- **Decisión.** `docker-compose.yml` levanta un Postgres 16 propio en el puerto **5433** (el 5432 del host ya estaba ocupado por el Postgres de otro proyecto local). La migración baseline se aplicó ahí y en una base temporal que crea y borra `test_migrations_upgrade_head`; en ningún momento se tocó Render.
+- **Porqué.** Es la única forma de verificar de verdad que la migración sube limpio (D13: nada de SQLite) sin arriesgar staging/producción antes del visto bueno de Ernesto.
