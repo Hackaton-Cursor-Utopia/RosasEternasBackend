@@ -1,0 +1,92 @@
+# Decisiones de arquitectura — Rosas Eternas
+
+> Registro vivo. Desde la preparación del entorno (21 nov 2026), Isai registra aquí cada decisión nueva de arquitectura, con el formato: **Contexto → Decisión → Porqué**.
+> Fuente original de D1–D13: [docs/DISENO_BACKEND_DAVID.md](docs/DISENO_BACKEND_DAVID.md) (borrador v0 de David, 21 nov 2026).
+> Las decisiones marcadas **"Propuesta - pendiente de visto bueno de Ernesto y Leonardo"** tocan la BD o los endpoints y no se implementan como definitivas hasta ese visto bueno.
+
+---
+
+### D1. Estructura de capas — 21 nov 2026
+- **Contexto.** Una sola persona (David) construye el backend en ~3 semanas, con una integración externa crítica (pey) y reglas de dinero que necesitan pruebas unitarias.
+- **Decisión.** Blueprints delgados → servicios → modelos SQLAlchemy (no hexagonal). `pricing.py` puro (sin BD ni Flask). `pey_client.py` es el único módulo que habla con pey, sustituible en pruebas por un `FakePey`.
+- **Porqué.** La lógica de pagos se usa desde 4 entradas (endpoint, webhook, conciliación, tienda) y necesita vivir en un servicio; hexagonal duplicaría modelos sin beneficio en 3 semanas.
+- **Estado.** Cerrada (decisión de David, sin impacto en BD/endpoints expuesto al equipo).
+
+### D2. Sesión: cookie de Flask contra JWT — 21 nov 2026
+- **Contexto.** Un solo usuario (Miguel), front servido desde el mismo origen, app usada como PWA.
+- **Decisión.** Cookie de sesión firmada de Flask (`HttpOnly`, `Secure`, `SameSite=Lax`, 14 días), con `@login_required` propio. CSRF cubierto con SameSite + verificación de `Origin`. Rate limit con Flask-Limiter (`memory://`, 1 worker).
+- **Porqué.** No hay necesidad de autenticación entre servicios ni de escalar sin estado; JWT no aporta nada aquí y expone más superficie.
+- **Estado.** Cerrada.
+
+### D3. Alerta en vivo: SSE contra polling — 21 nov 2026
+- **Contexto.** Gunicorn con 1 worker y N hilos en Render; SSE ocuparía un hilo por conexión abierta.
+- **Decisión.** Polling a `GET /api/alerts` por alertas "no reconocidas" (`acknowledged_at IS NULL`), 3 s en pantalla de cobro y 15 s en el resto. Se descarta SSE y el polling con cursor (riesgo de ids confirmados en desorden).
+- **Porqué.** No ocupa hilos, aguanta deploys/reinicios y funciona con la PWA sin conexión al reconectar.
+- **Estado.** Cerrada.
+
+### D4. ¿Guardar o calcular amount_paid, balance y payment_status? — 21 nov 2026
+- **Contexto.** Pregunta abierta de Ernesto; hay concurrencia posible entre webhook y conciliación.
+- **Decisión.** Se guardan en `sales`, pero se **recalculan siempre** desde `payments` con una sola función `recompute_sale()`, dentro de la misma transacción y con la fila bloqueada. Nunca se incrementan a mano.
+- **Porqué.** `payments` es la fuente de verdad; `sales.amount_paid` es un caché que nunca se edita directamente, evitando desincronización silenciosa.
+- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto y Leonardo.**
+
+### D5. Cálculo de IVA y regla de redondeo — 21 nov 2026
+- **Contexto.** Decimal y `NUMERIC(12,2)`, IVA 16% por renglón, precios siempre recalculados en el servidor.
+- **Decisión recomendada.** Redondeo **por renglón sobre el precio unitario final** (`unit_gross` redondeado, `line_total = unit_gross × qty`), vive solo en `app/services/pricing.py` como función pura. Decisión final de redondeo (por renglón vs. por venta) la toma José.
+- **Porqué.** El total cobrado siempre coincide con el precio que ve el cliente en el catálogo; evita confusión con "3 × $350".
+- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto y Leonardo** (y de José para la constante de redondeo).
+
+### D6. Cómo se identifica el cobro en el webhook — 21 nov 2026
+- **Contexto.** `numRef` es el id de la venta y se repite entre anticipo y saldo; no basta por sí solo.
+- **Decisión.** Búsqueda en cascada: `codi_qr_id` → `metadata.paymentId` (validando `saleId`) → `numRef` + monto único pendiente/expirado → `numRef ≥ 9 000 000` (QR imprimible) → si nada coincide, `unmatched` con alerta. Normalización centralizada en `PaymentNotice.from_webhook/from_transaction` en `pey_client.py`.
+- **Porqué.** Ninguna de las tres llaves está garantizada sin documentación oficial de pey; la cascada degrada a revisión humana en vez de fallar en silencio. ⚠ A CONFIRMAR CON DOCS DE PEY.
+- **Estado.** Cerrada en diseño, con puntos ⚠ A CONFIRMAR CON DOCS DE PEY (no definitivos hasta confirmar).
+
+### D7. Venta y cobro en la misma transacción que la llamada a pey — 21 nov 2026
+- **Contexto.** El QR necesita `numRef = sale.id`, así que la venta debe existir antes de llamar a pey; la llamada puede tardar hasta 10 s o fallar.
+- **Decisión.** Transacción abierta: `flush()` para obtener ids, llamar a pey dentro de la transacción, confirmar o deshacer. Pool de SQLAlchemy ≥ hilos de gunicorn, `pool_pre_ping=True`.
+- **Porqué.** Resultado atómico (venta con QR, o nada); si pey falla, no queda venta huérfana.
+- **Estado.** Cerrada.
+
+### D8. Webhook: procesamiento síncrono e idempotencia — 21 nov 2026
+- **Contexto.** Hay que responder 200 rápido; con 1 worker no hay cola de trabajos.
+- **Decisión.** Procesamiento en la misma petición (sin llamadas externas en el handler). Idempotencia en dos capas: `webhook_events.webhook_id UNIQUE` y `payments.pey_transaction_id UNIQUE`. 401 si firma inválida, 200 para todo lo ya registrado, 500 solo en errores transitorios.
+- **Porqué.** El handler solo hace queries internas (decenas de ms); separar en cola añadiría complejidad innecesaria con este volumen.
+- **Estado.** Cerrada en diseño, con política de reintentos/timeout ⚠ A CONFIRMAR CON DOCS DE PEY.
+
+### D9. APScheduler dentro del proceso web (conciliación) — 21 nov 2026
+- **Contexto.** Hay que consultar `GET /transaction/api-key` cada 2–3 min para aplicar pagos y vencer expirados, en 1 worker.
+- **Decisión.** APScheduler dentro del proceso, como función normal `reconcile(now)` también invocable por CLI y por `POST /api/internal/reconcile` (protegido). Doble ejecución cubierta con `SCHEDULER_ENABLED=1` + `pg_try_advisory_lock`.
+- **Porqué.** Es lo más barato y no agrega servicios; los riesgos de doble ejecución y de "dormir" en staging quedan cubiertos explícitamente.
+- **Estado.** Cerrada en diseño, con filtros/paginación de pey ⚠ A CONFIRMAR CON DOCS DE PEY.
+
+### D10. QR imprimible (expiration 0) y registro de venta — 21 nov 2026
+- **Contexto.** QR por arreglo, sin vencimiento, para cobrar sin internet; no se sabe si admite varios pagos.
+- **Decisión.** Tabla `printable_qrs` (precio congelado al imprimir) y **una venta nueva por cada pago recibido**, con `numRef = 9 000 000 + printable_qr.id` (rango reservado) y `channel=printed_qr`.
+- **Porqué.** Funciona igual si el QR es de un solo uso o de varios; el precio congelado evita discusiones.
+- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto y Leonardo**, con semántica de `expiration: 0` y rango de `numRef` ⚠ A CONFIRMAR CON DOCS DE PEY.
+
+### D11. Tienda en línea: ¿tabla aparte o `sales` con `channel=shop`? — 21 nov 2026
+- **Decisión.** Reusar `sales`/`payments` con `channel=shop` y `sales.public_token_hash` (sha256 del token) para la página de estado, en vez de una tabla `orders` aparte.
+- **Porqué.** El webhook, la conciliación, el stock, las alertas y el CSV funcionan sin duplicar lógica; no alcanza el tiempo para mantener dos caminos.
+- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto y Leonardo** (agrega columna `public_token_hash`).
+
+### D12. Manejo de errores y formato uniforme — 21 nov 2026
+- **Decisión.** Formato propio compatible con José: `{"error", "code", "details", "request_id"}`, con `AppError` y manejadores para validación, `ImageValidationError`, `HTTPException`, `PeyError`, `IntegrityError` y errores genéricos. Catálogo de códigos fijo (ver diseño, sección D12).
+- **Porqué.** Compatible con el front existente; RFC 7807 no aporta nada a un solo cliente.
+- **Estado.** Cerrada (contrato de endpoints, se avisa en Notion).
+
+### D13. Decisiones menores (cerradas, solo se registran) — 21 nov 2026
+- JSON en `snake_case`; dinero como string con 2 decimales; fechas ISO 8601 UTC con `Z`.
+- Entrada de dinero: string o número, convertido con `Decimal(str(x))`, rechaza >2 decimales y montos ≤ 0.
+- Validación con Pydantic v2.
+- Todo se guarda en UTC; filtros y CSV usan `America/Mexico_City`.
+- Paginación con `limit` (máx. 100, por omisión 50) y `offset`.
+- Pruebas con Postgres real (`TEST_DATABASE_URL`); `pricing.py` no usa BD.
+- Driver `psycopg` 3; normaliza `postgres://` a `postgresql+psycopg://`.
+- `PEY_MAX_AMOUNT` (p. ej. `0.01` en staging) hace cumplir en código la regla de pruebas solo con $0.01.
+- Logs: una línea por petición con `request_id`; `pey_client` nunca registra headers ni la llave; teléfonos enmascarados.
+- Cabeceras de seguridad estándar (`nosniff`, `DENY`, `no-referrer`, HSTS, CSP básica).
+- SPA servida por Flask fuera de `/api`.
+- Productos: no hay `DELETE`, se desactivan con `PUT {is_active:false}`.
+- **Estado.** Cerradas, sin impacto en BD/endpoints más allá de lo ya aprobado.
