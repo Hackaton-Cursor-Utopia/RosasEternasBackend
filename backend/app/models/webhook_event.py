@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 WEBHOOK_OUTCOMES = ("applied", "review", "duplicate", "unmatched", "ignored")
 
@@ -21,6 +20,6 @@ class WebhookEvent(db.Model):
     webhook_id = db.Column(db.String(100), nullable=False, unique=True)
     event_type = db.Column(db.String(100), nullable=True)
     payload = db.Column(db.JSON, nullable=False)
-    received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
     processed_at = db.Column(db.DateTime(timezone=True), nullable=True)
     outcome = db.Column(db.String(20), nullable=True)

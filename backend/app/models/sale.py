@@ -9,9 +9,8 @@ saldos guardados (no vista), y las marcas de stock/cancelación.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 SALE_STATUSES = ("pending", "paid", "cancelled", "expired")
 PAYMENT_STATUSES = ("pending", "partial", "paid")
@@ -60,7 +59,7 @@ class Sale(db.Model):
     cancel_reason = db.Column(db.Text, nullable=True)
     settled_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
     items = db.relationship("SaleItem", backref="sale", lazy="selectin")
     payments = db.relationship("Payment", backref="sale", lazy="selectin")

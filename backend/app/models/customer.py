@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 
 class Customer(db.Model):
@@ -17,4 +16,4 @@ class Customer(db.Model):
     name = db.Column(db.String(200), nullable=False)
     phone = db.Column(db.String(10), nullable=False, unique=True)
     notes = db.Column(db.Text, nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)

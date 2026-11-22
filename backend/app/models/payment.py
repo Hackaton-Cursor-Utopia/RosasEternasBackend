@@ -8,9 +8,8 @@ dos filas con el mismo codi_qr_id, caso qr_paid_twice, 3.3).
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 PAYMENT_KINDS = ("full", "deposit", "balance")
 PAYMENT_METHODS = ("codi_qr", "codi_push", "manual")
@@ -70,4 +69,4 @@ class Payment(db.Model):
     review_note = db.Column(db.Text, nullable=True)
 
     paid_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)

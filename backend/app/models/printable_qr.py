@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 
 class PrintableQr(db.Model):
@@ -18,4 +17,4 @@ class PrintableQr(db.Model):
     num_ref = db.Column(db.Integer, nullable=False, unique=True)  # 9_000_000 + id (rango reservado)
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
     single_use = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)

@@ -8,9 +8,8 @@ propio Index, que es lo que se usa abajo.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from ..extensions import db
+from ..timeutil import utcnow
 
 ALERT_KINDS = (
     "payment_received",
@@ -39,5 +38,5 @@ class Alert(db.Model):
     amount = db.Column(db.Numeric(12, 2), nullable=True)
     title = db.Column(db.String(200), nullable=False)
     message = db.Column(db.Text, nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
     acknowledged_at = db.Column(db.DateTime(timezone=True), nullable=True)
