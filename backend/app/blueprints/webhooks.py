@@ -1,9 +1,10 @@
-"""POST /api/webhooks/pey (D8, 4.8).
+"""POST /api/webhooks/pey (D6, D8, 4.8).
 
-Paso 1.4: SOLO valida la firma y guarda el payload crudo + headers en
-webhook_events, idempotente por webhook-id. apply_payment_received (aplicar
-el pago de verdad) llega en el paso 2.6, cuando ya se conozca el payload real
-de pey (riesgo R1).
+Guarda el payload crudo de forma idempotente (webhook_events.webhook_id
+UNIQUE) y, si es `codi.qr.payment_received`, aplica el pago con
+`apply_payment_received` (paso 2.6). Si el payload no trae lo que se espera
+(⚠ A CONFIRMAR CON DOCS DE PEY), se guarda igual y se marca `unmatched` en vez
+de tronar: pey reintentaría un 500 de verdad, y esto no lo es.
 """
 
 from __future__ import annotations
@@ -17,11 +18,16 @@ from standardwebhooks.webhooks import Webhook
 
 from ..errors import AppError
 from ..extensions import db
+from ..integrations.pey_client import PaymentNotice
 from ..models.webhook_event import WebhookEvent
+from ..money import MoneyError
+from ..services.payments import apply_payment_received
+from ..timeutil import utcnow
 
 bp = Blueprint("webhooks", __name__)
 
 _SIGNATURE_HEADERS = ("webhook-id", "webhook-timestamp", "webhook-signature")
+_PAYMENT_EVENT_TYPE = "codi.qr.payment_received"
 
 
 @bp.route("/api/webhooks/pey", methods=["POST"])
@@ -50,11 +56,23 @@ def pey_webhook():
     )
     db.session.add(event)
     try:
-        db.session.commit()
+        db.session.flush()
     except IntegrityError:
         # webhook_events.webhook_id UNIQUE: mismo webhook-id ya procesado (D8).
         db.session.rollback()
         return jsonify(result="duplicate"), 200
 
-    # Por ahora solo se guarda (paso 1.4); no se aplica ningún pago todavía.
-    return jsonify(result="ignored"), 200
+    outcome = "ignored"
+    if isinstance(body, dict) and body.get("type") == _PAYMENT_EVENT_TYPE:
+        try:
+            notice = PaymentNotice.from_webhook(body)
+            outcome = apply_payment_received(notice, source="webhook")
+        except (KeyError, MoneyError) as exc:
+            current_app.logger.warning("Webhook pey con payload inesperado: %s", exc)
+            outcome = "unmatched"
+
+    event.outcome = outcome
+    event.processed_at = utcnow()
+    db.session.commit()
+
+    return jsonify(result=outcome), 200

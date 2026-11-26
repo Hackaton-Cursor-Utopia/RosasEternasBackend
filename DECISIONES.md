@@ -116,3 +116,19 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
 - **Contexto.** El paso 1.3 pide generar la migración baseline del ER v1 sin aplicarla a staging ni producción.
 - **Decisión.** `docker-compose.yml` levanta un Postgres 16 propio en el puerto **5433** (el 5432 del host ya estaba ocupado por el Postgres de otro proyecto local). La migración baseline se aplicó ahí y en una base temporal que crea y borra `test_migrations_upgrade_head`; en ningún momento se tocó Render.
 - **Porqué.** Es la única forma de verificar de verdad que la migración sube limpio (D13: nada de SQLite) sin arriesgar staging/producción antes del visto bueno de Ernesto.
+
+### Paso 2.6 construido sin esperar el payload real de pey ni el visto bueno del ER — 25 nov 2026
+- **Contexto.** El plan original decía "no hagas todavía... aplicar pagos del webhook... hasta confirmar el payload real del webhook y el ER con Ernesto" (R1). David pidió seguir con el 2.6 antes de esas dos confirmaciones.
+- **Decisión.** Se construyó `apply_payment_received` (cascada de D6, idempotencia de D8, casos de 3.3) exactamente como lo describe el diseño, con el mismo patrón que `pey_client.py`: toda la forma asumida del payload vive en `PaymentNotice.from_webhook`, un solo lugar para ajustar cuando se confirme el formato real.
+- **Porqué.** Es la misma lógica que de todas formas había que escribir; lo único en duda es si el payload de pey trae exactamente esos campos. Si no, solo cambia `PaymentNotice.from_webhook`.
+- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto** sobre el ER (sección 5.1) y de la prueba real de $0.01 para confirmar el payload. No se ha probado contra pey real, solo con `PaymentNotice` construido a mano en las pruebas.
+
+### Simplificaciones de `apply_payment_received` (paso 2.6) — 25 nov 2026
+- **Contexto.** El pseudocódigo de la sección 3.4 supone piezas que todavía no existen: no hay `POST /api/sales` (paso 2.5) para crear ventas de verdad, ni conciliación con `pg_try_advisory_lock` (paso 3.3), ni QR imprimible (paso 3.5).
+- **Decisión.**
+  - Las pruebas crean la venta y el cobro directo por ORM (fixture `sale_factory` en `conftest.py`), no vía API.
+  - El candado de filas usa `with_for_update` sobre lo ya encontrado por la cascada de matching, no un candado desde el inicio de la búsqueda. Sin conciliación corriendo todavía, no hay concurrencia real que proteger.
+  - La rama `numRef >= 9_000_000` (QR imprimible) queda escrita tal como la describe D6, pero no puede alcanzarse en la práctica hasta el paso 3.5.
+  - `recompute_sale` solo cubre la transición `pending`/`expired` → `paid` por saldo en cero; cancelación y vencimiento (3.2, 3.3) no están todavía.
+- **Porqué.** Construir 2.5, 3.3 y 3.5 completos antes de poder probar 2.6 habría significado adelantar pasos que el plan deja para después a propósito (R1: 2.6 es lo más riesgoso y no depende de las pantallas).
+- **Estado.** Cerrada para este alcance; se revisa cuando lleguen los pasos 2.5, 3.2, 3.3 y 3.5.
