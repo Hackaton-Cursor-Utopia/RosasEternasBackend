@@ -162,3 +162,8 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
   - `POST /api/uploads/image` reusa `storage.upload_image` de José sin tocarlo; el `fake_s3` de pruebas parchea `app.integrations.storage.get_client` (el módulo que de verdad importa el blueprint), no el `storage` suelto que usa `test_storage_local.py` por `sys.path` — son dos objetos de módulo distintos aunque sea el mismo archivo en disco.
 - **Porqué.** Es justo lo que pide 5.2-6, y evita que una prueba futura confunda ambos módulos de `storage`.
 - **Estado.** Cerrada. 5 pruebas nuevas (71 en total).
+
+### Paso 2.4: clientes (lista y edición, sin saldos todavía) — 26 nov 2026
+- **Contexto.** El plan separa `GET /customers` y `PUT /customers/:id` (paso 2.4) de `GET /customers/balances` y el detalle con ventas/pagos de `GET /customers/:id` (paso 3.4, que necesita agregar saldos).
+- **Decisión.** Solo se construyó la lista simple y la edición de `name`/`notes`. **No** hay campo `phone` en `CustomerUpdateIn`: el teléfono no se edita en v0 (4.1 #13). `get_or_create_by_phone` ya existía desde el paso 2.5; aquí solo se le agregó prueba directa.
+- **Estado.** Cerrada para este alcance; saldos y detalle llegan en el paso 3.4. 5 pruebas nuevas (76 en total).
