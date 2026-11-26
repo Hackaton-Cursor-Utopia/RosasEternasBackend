@@ -63,6 +63,7 @@ class Sale(db.Model):
 
     items = db.relationship("SaleItem", backref="sale", lazy="selectin")
     payments = db.relationship("Payment", backref="sale", lazy="selectin")
+    customer = db.relationship("Customer")
 
 
 class SaleItem(db.Model):

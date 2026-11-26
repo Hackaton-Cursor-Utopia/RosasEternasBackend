@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from flask import Flask, g, jsonify
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
+
+from .integrations.pey_client import PeyError
 
 # Catálogo de códigos (D12). HTTP -> code esperado para cada situación conocida.
 ERROR_CODES: dict[str, int] = {
@@ -73,6 +77,27 @@ def register_error_handlers(app: Flask) -> None:
         code = _HTTP_CODE_BY_STATUS.get(status, "INTERNAL_ERROR" if status >= 500 else "VALIDATION_ERROR")
         message = err.description or "Error en la petición."
         return _error_response(message, code, status)
+
+    @app.errorhandler(PydanticValidationError)
+    def handle_validation_error(err: PydanticValidationError):
+        fields = {}
+        for item in err.errors():
+            loc = ".".join(str(part) for part in item["loc"])
+            fields[loc or "_"] = item["msg"]
+        return _error_response("Hay errores de validación.", "VALIDATION_ERROR", 400, {"fields": fields})
+
+    @app.errorhandler(PeyError)
+    def handle_pey_error(err: PeyError):
+        if err.retriable:
+            return _error_response("pey no está disponible en este momento. Intenta de nuevo.", "PEY_UNAVAILABLE", 503)
+        return _error_response(str(err), "PEY_REJECTED", 502)
+
+    @app.errorhandler(IntegrityError)
+    def handle_integrity_error(err: IntegrityError):
+        from .extensions import db
+
+        db.session.rollback()
+        return _error_response("Conflicto de datos.", "CONFLICT", 409)
 
     @app.errorhandler(Exception)
     def handle_unexpected_error(err: Exception):

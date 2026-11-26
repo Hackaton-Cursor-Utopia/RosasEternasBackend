@@ -132,3 +132,13 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
   - `recompute_sale` solo cubre la transición `pending`/`expired` → `paid` por saldo en cero; cancelación y vencimiento (3.2, 3.3) no están todavía.
 - **Porqué.** Construir 2.5, 3.3 y 3.5 completos antes de poder probar 2.6 habría significado adelantar pasos que el plan deja para después a propósito (R1: 2.6 es lo más riesgoso y no depende de las pantallas).
 - **Estado.** Cerrada para este alcance; se revisa cuando lleguen los pasos 2.5, 3.2, 3.3 y 3.5.
+
+### Paso 2.5 construido sin login (`@login_required` pendiente del paso 2.1) — 25 nov 2026
+- **Contexto.** `POST /api/sales` está marcado como **S** (sesión de Miguel) en la tabla de endpoints (4.1), pero el login (paso 2.1) todavía no existe.
+- **Decisión.** El endpoint queda abierto por ahora, sin decorador de autenticación. Se deja comentado en el propio blueprint para que no se olvide.
+- **Estado.** **Pendiente**: hay que agregar `@login_required` en cuanto se construya el paso 2.1, antes de desplegar esto a ningún lado real.
+
+### `get_or_create_by_phone` mínimo para anticipos (sin CRUD de clientes todavía) — 25 nov 2026
+- **Contexto.** El paso 2.5 (anticipos) necesita reusar o crear un cliente por teléfono, pero el CRUD completo de clientes es el paso 2.4, no construido.
+- **Decisión.** Se escribió solo `services/customers.py::get_or_create_by_phone`, lo mínimo que usa `create_sale`. No hay `GET /customers` ni `PUT /customers/:id` todavía.
+- **Estado.** Cerrada para este alcance; el paso 2.4 construye el resto sobre esta misma función.
