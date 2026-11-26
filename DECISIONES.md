@@ -152,3 +152,13 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
   - Se agregó `@login_required` a los 3 endpoints de `/api/sales` (quedaban marcados "S" en la tabla de endpoints pero abiertos desde el paso 2.5).
 - **Porqué.** Es exactamente D2: un solo usuario, mismo origen, sin necesidad de JWT ni de Flask-Login.
 - **Estado.** Cerrada. Las pruebas de ventas ahora inician sesión primero (fixture `logged_in_client` en `conftest.py`).
+
+### Paso 2.3: CRUD de productos + subida de imágenes — 26 nov 2026
+- **Contexto.** `POST/PUT /api/products` necesita devolver `tax_amount` y `price_final` calculados, y `PUT` tiene que borrar la imagen vieja de R2 **después** del commit si cambia `image_url` (5.2-6).
+- **Decisión.**
+  - `tax_amount`/`price_final` se calculan al serializar (no se guardan): `tax_amount = quantize2(price_net * tax_rate)`, `price_final = price_net + tax_amount`.
+  - `PUT` es actualización parcial (Pydantic `exclude_unset`); no existe `DELETE`, solo `is_active=false` (D13).
+  - `storage.delete_image(old_image_url)` se llama **después** de `db.session.commit()`, nunca antes, para no perder la imagen vieja si el commit fallara.
+  - `POST /api/uploads/image` reusa `storage.upload_image` de José sin tocarlo; el `fake_s3` de pruebas parchea `app.integrations.storage.get_client` (el módulo que de verdad importa el blueprint), no el `storage` suelto que usa `test_storage_local.py` por `sys.path` — son dos objetos de módulo distintos aunque sea el mismo archivo en disco.
+- **Porqué.** Es justo lo que pide 5.2-6, y evita que una prueba futura confunda ambos módulos de `storage`.
+- **Estado.** Cerrada. 5 pruebas nuevas (71 en total).

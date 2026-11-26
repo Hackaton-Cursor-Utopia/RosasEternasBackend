@@ -24,6 +24,7 @@ from app import create_app
 from app.config import normalize_database_url
 from app.extensions import db as _db
 from app.integrations import pey_client
+from app.integrations import storage as app_storage
 from app.integrations.pey_client import PushResult, QrResult
 from app.models.alert import Alert
 from app.models.payment import Payment
@@ -140,6 +141,41 @@ def fake_pey(monkeypatch):
     monkeypatch.setattr(pey_client, "create_push", fake.create_push)
     monkeypatch.setattr(pey_client, "list_transactions", fake.list_transactions)
     return fake
+
+
+@dataclass
+class FakeS3:
+    """Reemplaza a storage.get_client() en pruebas, igual que en test_storage_local.py."""
+
+    objects: dict = field(default_factory=dict)
+    deleted: list = field(default_factory=list)
+
+    def put_object(self, **kwargs):
+        self.objects[kwargs["Key"]] = kwargs
+
+    def delete_object(self, **kwargs):
+        self.deleted.append(kwargs["Key"])
+
+
+@pytest.fixture()
+def fake_s3(monkeypatch):
+    # OJO: esto parchea app.integrations.storage (lo que usa el blueprint de
+    # productos), no el módulo `storage` suelto que usa test_storage_local.py
+    # vía sys.path — son dos objetos de módulo distintos aunque sea el mismo
+    # archivo.
+    fake = FakeS3()
+    monkeypatch.setattr(app_storage, "get_client", lambda: fake)
+    return fake
+
+
+@pytest.fixture()
+def product(db_session):
+    item = Product(name="Ramo Café Toffee", price_net=Decimal("301.72"), tax_rate=Decimal("0.16"), stock=5)
+    db_session.add(item)
+    db_session.flush()
+    yield item
+    Product.query.filter_by(id=item.id).delete()
+    db_session.commit()
 
 
 @pytest.fixture()

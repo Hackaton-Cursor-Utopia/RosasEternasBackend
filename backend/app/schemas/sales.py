@@ -85,7 +85,7 @@ def serialize_sale_item(item) -> dict:
         "qty": item.qty,
         "from_stock": item.from_stock,
         "unit_price_net": to_str(item.unit_price_net),
-        "tax_rate": str(item.tax_rate),
+        "tax_rate": str(item.tax_rate.normalize()),
         "unit_price": to_str(item.unit_price),
         "line_subtotal": to_str(item.line_subtotal),
         "line_tax": to_str(item.line_tax),
