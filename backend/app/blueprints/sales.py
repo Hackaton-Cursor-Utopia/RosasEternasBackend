@@ -1,8 +1,7 @@
 """POST /api/sales, GET /api/sales/:id, GET /api/sales (paso 2.5, 4.1-4.3).
 
 Pendiente: cobros adicionales, cancelación, revisión de pagos, export y QR
-imprimibles (pasos 3.1, 3.2, 3.5, 3.6). No implementar todavía. Tampoco hay
-`@login_required` porque el login es el paso 2.1, aún no construido.
+imprimibles (pasos 3.1, 3.2, 3.5, 3.6). No implementar todavía.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from ..errors import AppError
 from ..extensions import db
 from ..models.sale import Sale
 from ..schemas.sales import SaleCreateIn, serialize_payment, serialize_sale
+from ..security import login_required
 from ..services.sales import create_sale
 
 bp = Blueprint("sales", __name__)
@@ -22,6 +22,7 @@ _DEFAULT_LIMIT = 50
 
 
 @bp.route("/api/sales", methods=["POST"])
+@login_required
 def post_sale():
     payload = SaleCreateIn.model_validate(request.get_json(force=True, silent=False) or {})
     result = create_sale(payload)
@@ -33,6 +34,7 @@ def post_sale():
 
 
 @bp.route("/api/sales/<int:sale_id>", methods=["GET"])
+@login_required
 def get_sale(sale_id: int):
     sale = db_get_sale_or_404(sale_id)
     return jsonify(serialize_sale(sale, include_items=True, include_payments=True))
@@ -46,6 +48,7 @@ def db_get_sale_or_404(sale_id: int) -> Sale:
 
 
 @bp.route("/api/sales", methods=["GET"])
+@login_required
 def list_sales():
     query = Sale.query
 

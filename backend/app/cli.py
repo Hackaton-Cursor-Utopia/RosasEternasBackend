@@ -1,7 +1,5 @@
-"""Comandos de Flask: create-user, reconcile, recompute-sales, pey-smoke, seed.
-
-Por ahora solo existe pey-smoke (paso 1.4). El resto llega con auth, ventas y
-conciliación (ver docs/DISENO_BACKEND_DAVID.md, sección 7).
+"""Comandos de Flask: create-user, pey-smoke. reconcile, recompute-sales y
+seed llegan con conciliación y ventas completas (ver sección 7 del diseño).
 """
 
 from __future__ import annotations
@@ -28,3 +26,22 @@ def register(app: Flask) -> None:
         click.echo(f"codi_qr_id={result.codi_qr_id}")
         click.echo(f"qrString={result.qr_string}")
         click.echo(f"expires_at={result.expires_at}")
+
+    @app.cli.command("create-user")
+    @click.argument("username")
+    @click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
+    def create_user(username: str, password: str) -> None:
+        """Crea el usuario de Miguel (D2)."""
+        from werkzeug.security import generate_password_hash
+
+        from .extensions import db
+        from .models.user import User
+
+        if User.query.filter_by(username=username).first() is not None:
+            click.echo(f"Ya existe un usuario '{username}'.")
+            return
+
+        user = User(username=username, password_hash=generate_password_hash(password), is_active=True)
+        db.session.add(user)
+        db.session.commit()
+        click.echo(f"Usuario '{username}' creado (id={user.id}).")

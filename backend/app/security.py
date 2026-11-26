@@ -1,16 +1,44 @@
-"""Cabeceras de seguridad y request_id (login_required llega en el paso 2.1)."""
+"""Cabeceras de seguridad, request_id, login_required y revisión de Origin (D2)."""
 
 from __future__ import annotations
 
 import uuid
+from functools import wraps
 
-from flask import Flask, Response, g, request
+from flask import Flask, Response, current_app, g, request, session
+
+from .errors import AppError
+
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def login_required(view):
+    """Decorador propio (D2): no hace falta Flask-Login para un solo usuario."""
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("uid"):
+            raise AppError("Inicia sesión para continuar.", status=401, code="UNAUTHENTICATED")
+        return view(*args, **kwargs)
+
+    return wrapped
 
 
 def register_security(app: Flask) -> None:
     @app.before_request
     def _assign_request_id() -> None:
         g.request_id = request.headers.get("X-Request-Id", uuid.uuid4().hex[:8])
+
+    @app.before_request
+    def _check_origin() -> None:
+        # D2: segunda capa de CSRF (la primera es SameSite=Lax). Solo revisa
+        # métodos que modifican datos, y solo si el cliente manda Origin.
+        if request.method in _SAFE_METHODS:
+            return
+        app_origin = current_app.config.get("APP_ORIGIN")
+        origin = request.headers.get("Origin")
+        if app_origin and origin and origin != app_origin:
+            raise AppError("Origen no permitido.", status=403, code="FORBIDDEN_ORIGIN")
 
     @app.after_request
     def _security_headers(response: Response) -> Response:

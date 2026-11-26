@@ -43,6 +43,30 @@ def client(app):
     return app.test_client()
 
 
+@pytest.fixture()
+def logged_in_client(client, db_session):
+    """Cliente de prueba ya con sesión iniciada (D2). Crea y borra su propio usuario."""
+    from werkzeug.security import generate_password_hash
+
+    from app.models.user import User
+
+    user = User(
+        username=f"test-user-{uuid.uuid4().hex[:8]}",
+        password_hash=generate_password_hash("clave-de-prueba"),
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.flush()
+
+    login_resp = client.post("/api/auth/login", json={"username": user.username, "password": "clave-de-prueba"})
+    assert login_resp.status_code == 200
+
+    yield client
+
+    User.query.filter_by(id=user.id).delete()
+    db_session.commit()
+
+
 @pytest.fixture(scope="session")
 def _schema_ready():
     """Aplica la migración BORRADOR a TEST_DATABASE_URL una vez por sesión de

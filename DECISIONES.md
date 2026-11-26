@@ -136,9 +136,19 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
 ### Paso 2.5 construido sin login (`@login_required` pendiente del paso 2.1) — 25 nov 2026
 - **Contexto.** `POST /api/sales` está marcado como **S** (sesión de Miguel) en la tabla de endpoints (4.1), pero el login (paso 2.1) todavía no existe.
 - **Decisión.** El endpoint queda abierto por ahora, sin decorador de autenticación. Se deja comentado en el propio blueprint para que no se olvide.
-- **Estado.** **Pendiente**: hay que agregar `@login_required` en cuanto se construya el paso 2.1, antes de desplegar esto a ningún lado real.
+- **Estado.** **Resuelto el 25 nov 2026** (paso 2.1): `@login_required` ya está en `POST/GET /api/sales`.
 
 ### `get_or_create_by_phone` mínimo para anticipos (sin CRUD de clientes todavía) — 25 nov 2026
 - **Contexto.** El paso 2.5 (anticipos) necesita reusar o crear un cliente por teléfono, pero el CRUD completo de clientes es el paso 2.4, no construido.
 - **Decisión.** Se escribió solo `services/customers.py::get_or_create_by_phone`, lo mínimo que usa `create_sale`. No hay `GET /customers` ni `PUT /customers/:id` todavía.
 - **Estado.** Cerrada para este alcance; el paso 2.4 construye el resto sobre esta misma función.
+
+### Paso 2.1: login construido, `/api/sales` ahora exige sesión — 25 nov 2026
+- **Contexto.** D2: cookie de sesión firmada (no JWT), con `login_required` propio, límite de intentos y revisión de `Origin`. `POST /api/sales` (paso 2.5) había quedado sin autenticación porque el login no existía todavía.
+- **Decisión.**
+  - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` con cookie `HttpOnly`/`SameSite=Lax`, rate limit de Flask-Limiter (5/min, 20/hora) y mensaje de error genérico (no distingue usuario inexistente de contraseña mala).
+  - Revisión de `Origin` como chequeo global (`before_request`): cualquier método que no sea GET/HEAD/OPTIONS se rechaza con 403 `FORBIDDEN_ORIGIN` si el header `Origin` existe y no es `APP_ORIGIN`. No afecta al webhook de pey porque ese nunca manda `Origin`.
+  - `flask create-user` (interactivo) y un "plan B" en `app/bootstrap.py` (crea un usuario desde `ADMIN_USERNAME`/`ADMIN_PASSWORD` si la tabla está vacía), llamado solo desde `wsgi.py`, nunca desde `create_app`, para que las pruebas no necesiten Postgres solo para crear la app.
+  - Se agregó `@login_required` a los 3 endpoints de `/api/sales` (quedaban marcados "S" en la tabla de endpoints pero abiertos desde el paso 2.5).
+- **Porqué.** Es exactamente D2: un solo usuario, mismo origen, sin necesidad de JWT ni de Flask-Login.
+- **Estado.** Cerrada. Las pruebas de ventas ahora inician sesión primero (fixture `logged_in_client` en `conftest.py`).

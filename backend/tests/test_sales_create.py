@@ -36,8 +36,8 @@ def _cleanup_sale(db_session, sale_id, *, extra_product_id=None, customer_id=Non
     db_session.commit()
 
 
-def test_crear_venta_recalcula_precios(client, db_session, fake_pey, product):
-    resp = client.post(
+def test_crear_venta_recalcula_precios(logged_in_client, db_session, fake_pey, product):
+    resp = logged_in_client.post(
         "/api/sales",
         json={"items": [{"product_id": product.id, "qty": 2}], "charge": {"method": "qr"}},
     )
@@ -53,9 +53,9 @@ def test_crear_venta_recalcula_precios(client, db_session, fake_pey, product):
         _cleanup_sale(db_session, body["sale"]["id"])
 
 
-def test_price_changed_409(client, db_session, fake_pey, product):
+def test_price_changed_409(logged_in_client, db_session, fake_pey, product):
     before = Sale.query.count()
-    resp = client.post(
+    resp = logged_in_client.post(
         "/api/sales",
         json={
             "items": [{"product_id": product.id, "qty": 2}],
@@ -70,13 +70,13 @@ def test_price_changed_409(client, db_session, fake_pey, product):
     assert Sale.query.count() == before
 
 
-def test_out_of_stock_409(client, db_session, fake_pey):
+def test_out_of_stock_409(logged_in_client, db_session, fake_pey):
     low_stock = Product(name="Ramo escaso", price_net=Decimal("100.00"), tax_rate=Decimal("0.16"), stock=1)
     db_session.add(low_stock)
     db_session.flush()
     try:
         before = Sale.query.count()
-        resp = client.post(
+        resp = logged_in_client.post(
             "/api/sales",
             json={"items": [{"product_id": low_stock.id, "qty": 2}], "charge": {"method": "qr"}},
         )
@@ -88,8 +88,8 @@ def test_out_of_stock_409(client, db_session, fake_pey):
         db_session.commit()
 
 
-def test_express_guarda_en_inventario(client, db_session, fake_pey):
-    resp = client.post(
+def test_express_guarda_en_inventario(logged_in_client, db_session, fake_pey):
+    resp = logged_in_client.post(
         "/api/sales",
         json={
             "items": [
@@ -117,9 +117,9 @@ def test_express_guarda_en_inventario(client, db_session, fake_pey):
         _cleanup_sale(db_session, sale_id, extra_product_id=new_product.id if new_product else None)
 
 
-def test_anticipo_exige_cliente(client, db_session, fake_pey, product):
+def test_anticipo_exige_cliente(logged_in_client, db_session, fake_pey, product):
     before = Sale.query.count()
-    resp = client.post(
+    resp = logged_in_client.post(
         "/api/sales",
         json={
             "payment_plan": "deposit",
@@ -133,8 +133,8 @@ def test_anticipo_exige_cliente(client, db_session, fake_pey, product):
     assert Sale.query.count() == before
 
 
-def test_anticipo_con_cliente_crea_deposito(client, db_session, fake_pey, product):
-    resp = client.post(
+def test_anticipo_con_cliente_crea_deposito(logged_in_client, db_session, fake_pey, product):
+    resp = logged_in_client.post(
         "/api/sales",
         json={
             "payment_plan": "deposit",
@@ -159,14 +159,14 @@ def test_anticipo_con_cliente_crea_deposito(client, db_session, fake_pey, produc
         _cleanup_sale(db_session, body["sale"]["id"], customer_id=customer.id if customer else None)
 
 
-def test_pey_falla_no_deja_venta(client, db_session, monkeypatch, product):
+def test_pey_falla_no_deja_venta(logged_in_client, db_session, monkeypatch, product):
     def _falla(*args, **kwargs):
         raise PeyError("pey no disponible", status=503, retriable=True)
 
     monkeypatch.setattr(pey_client, "create_qr", _falla)
 
     before = Sale.query.count()
-    resp = client.post(
+    resp = logged_in_client.post(
         "/api/sales",
         json={"items": [{"product_id": product.id, "qty": 1}], "charge": {"method": "qr"}},
     )
@@ -175,8 +175,8 @@ def test_pey_falla_no_deja_venta(client, db_session, monkeypatch, product):
     assert Sale.query.count() == before
 
 
-def test_num_ref_es_sale_id(client, db_session, fake_pey, product):
-    resp = client.post(
+def test_num_ref_es_sale_id(logged_in_client, db_session, fake_pey, product):
+    resp = logged_in_client.post(
         "/api/sales",
         json={"items": [{"product_id": product.id, "qty": 1}], "charge": {"method": "qr"}},
     )
@@ -188,20 +188,20 @@ def test_num_ref_es_sale_id(client, db_session, fake_pey, product):
         _cleanup_sale(db_session, sale_id)
 
 
-def test_get_sale_404(client):
-    resp = client.get("/api/sales/999999999")
+def test_get_sale_404(logged_in_client):
+    resp = logged_in_client.get("/api/sales/999999999")
     assert resp.status_code == 404
     assert resp.get_json()["code"] == "NOT_FOUND"
 
 
-def test_get_sale_devuelve_detalle(client, db_session, fake_pey, product):
-    create_resp = client.post(
+def test_get_sale_devuelve_detalle(logged_in_client, db_session, fake_pey, product):
+    create_resp = logged_in_client.post(
         "/api/sales",
         json={"items": [{"product_id": product.id, "qty": 1}], "charge": {"method": "manual"}},
     )
     sale_id = create_resp.get_json()["sale"]["id"]
     try:
-        resp = client.get(f"/api/sales/{sale_id}")
+        resp = logged_in_client.get(f"/api/sales/{sale_id}")
         assert resp.status_code == 200
         body = resp.get_json()
         assert body["id"] == sale_id
