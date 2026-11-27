@@ -167,3 +167,9 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
 - **Contexto.** El plan separa `GET /customers` y `PUT /customers/:id` (paso 2.4) de `GET /customers/balances` y el detalle con ventas/pagos de `GET /customers/:id` (paso 3.4, que necesita agregar saldos).
 - **Decisión.** Solo se construyó la lista simple y la edición de `name`/`notes`. **No** hay campo `phone` en `CustomerUpdateIn`: el teléfono no se edita en v0 (4.1 #13). `get_or_create_by_phone` ya existía desde el paso 2.5; aquí solo se le agregó prueba directa.
 - **Estado.** Cerrada para este alcance; saldos y detalle llegan en el paso 3.4. 5 pruebas nuevas (76 en total).
+
+### D14. Actualización del Modelo ER v2 Unificado (Front + Back) — 26 nov 2026
+- **Contexto.** El frontend de Leonardo (`RosasEternasVistas`) introdujo requerimientos operativos y visuales específicos de floristería y taller que no estaban en el borrador v1: folios de venta legibles (`DE-...`), personalización artesanal (colores de rosas bicolores, papel coreano, moño, dedicatoria de caligrafía), catálogo enriquecido (`sku`, `piezas`, `ocasion`, `coleccion`, `badge`, `status`), correo en cliente para envío de ticket digital, y estados operativos de taller (`taller`, `listo`, `envio`, `entregado`).
+- **Decisión.** Se formaliza el modelo ER v2 en `docs/ER_MODELO_DATOS.md` extendiendo las tablas `products`, `sales`, `sale_items` y `customers` para albergar todos estos campos sin romper la precisión financiera (`Decimal`, `NUMERIC(12,2)`), la idempotencia de Pey ni las 76 pruebas de David.
+- **Estado.** Aprobado en la rama `Dev-Leonardo`. Se procederá a actualizar los modelos SQLAlchemy y generar la migración correspondiente.
+

@@ -1,32 +1,53 @@
-"""BORRADOR ER v1 - pendiente de visto bueno de Ernesto.
+"""Modelos oficiales ER v2.2 para Rosas Eternas / Dulce Eternidad."""
 
-Estos modelos son la lectura de David de la sección 5.1 del diseño
-(docs/DISENO_BACKEND_DAVID.md) más los campos ya acordados con Ernesto antes
-del 21 nov. NO se aplican a staging ni a producción (ver DECISIONES.md): la
-migración inicial de Alembic queda generada pero sin ejecutar ahí hasta el
-visto bueno.
-
-Se importan aquí todos los modelos para que Alembic los detecte con
-`--autogenerate`.
-"""
-
-from .alert import Alert
-from .customer import Customer
-from .payment import Payment
-from .printable_qr import PrintableQr
-from .product import Product
-from .sale import Sale, SaleItem
-from .user import User
-from .webhook_event import WebhookEvent
+from .alert import Alert, Alerta
+from .catalogo import CatalogoDescriptivo, CatalogoMaestro
+from .configuracion import ConfiguracionNegocio
+from .customer import Customer, Sujeto
+from .payment import Pago, Payment
+from .printable_qr import PrintableQr, QRImprimible
+from .product import Product, Producto, ProductoAtributo
+from .sale import (
+    Dedicatoria,
+    DetalleExtra,
+    DetallePedido,
+    DetallePersonalizacion,
+    Envio,
+    Pedido,
+    Sale,
+    SaleItem,
+)
+from .sucursal import Empleado, Sucursal
+from .user import User, Usuario
+from .webhook_event import WebhookEvent, WebhookEvento
 
 __all__ = [
     "Alert",
+    "Alerta",
+    "CatalogoDescriptivo",
+    "CatalogoMaestro",
+    "ConfiguracionNegocio",
     "Customer",
+    "Dedicatoria",
+    "DetalleExtra",
+    "DetallePedido",
+    "DetallePersonalizacion",
+    "Empleado",
+    "Envio",
+    "Pago",
     "Payment",
+    "Pedido",
     "PrintableQr",
     "Product",
+    "Producto",
+    "ProductoAtributo",
+    "QRImprimible",
     "Sale",
     "SaleItem",
+    "Sucursal",
+    "Sujeto",
     "User",
+    "Usuario",
     "WebhookEvent",
+    "WebhookEvento",
 ]

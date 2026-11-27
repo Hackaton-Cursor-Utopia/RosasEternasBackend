@@ -1,25 +1,58 @@
-"""BORRADOR ER v1 - pendiente de visto bueno de Ernesto. webhook_events (D8, D6)."""
+"""Modelo WebhookEvento (v2.2): bitácora de webhooks de Pey/CoDi."""
 
 from __future__ import annotations
 
 from ..extensions import db
 from ..timeutil import utcnow
 
-WEBHOOK_OUTCOMES = ("applied", "review", "duplicate", "unmatched", "ignored")
+RESULTADOS_WEBHOOK = ("Procesado", "Duplicado", "Revisar", "SinPedido", "Error")
 
 
-class WebhookEvent(db.Model):
-    __tablename__ = "webhook_events"
+class WebhookEvento(db.Model):
+    __tablename__ = "webhookeventos"
     __table_args__ = (
         db.CheckConstraint(
-            f"outcome IS NULL OR outcome IN {WEBHOOK_OUTCOMES}", name="ck_webhook_events_outcome"
+            f"resultado IS NULL OR resultado IN {RESULTADOS_WEBHOOK}",
+            name="ck_webhookeventos_resultado",
         ),
     )
 
-    id = db.Column(db.Integer, primary_key=True)
-    webhook_id = db.Column(db.String(100), nullable=False, unique=True)
-    event_type = db.Column(db.String(100), nullable=True)
+    ridevento = db.Column(db.Integer, primary_key=True)
+    webhookid = db.Column(db.String(100), unique=True, nullable=False)
+    tipoevento = db.Column(db.String(60), nullable=False)
     payload = db.Column(db.JSON, nullable=False)
-    received_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
-    processed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    outcome = db.Column(db.String(20), nullable=True)
+    ridpago = db.Column(db.Integer, db.ForeignKey("pagos.ridpago"), nullable=True)
+    resultado = db.Column(db.String(20), nullable=True)
+    recibidoen = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    procesadoen = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    pago = db.relationship("Pago", backref="eventos_webhook")
+
+    # Compatibilidad con v1 WebhookEvent
+    @property
+    def id(self) -> int:
+        return self.ridevento
+
+    @property
+    def webhook_id(self) -> str:
+        return self.webhookid
+
+    @property
+    def event_type(self) -> str:
+        return self.tipoevento
+
+    @property
+    def outcome(self) -> str | None:
+        return self.resultado
+
+    @property
+    def received_at(self):
+        return self.recibidoen
+
+    @property
+    def processed_at(self):
+        return self.procesadoen
+
+
+# Alias
+WebhookEvent = WebhookEvento

@@ -1,72 +1,115 @@
-"""BORRADOR ER v1 - pendiente de visto bueno de Ernesto. payments (D6, D13, 3.2, 5.1).
-
-`method` usa codi_qr/codi_push/manual (no "codi") y guarda amount (pedido) y
-amount_received (lo que de verdad llegó) por separado. El índice único vive en
-pey_transaction_id, no en codi_qr_id (un QR puede pagarse dos veces y generar
-dos filas con el mismo codi_qr_id, caso qr_paid_twice, 3.3).
-"""
+"""Modelo Pago (v2.2): transacciones CoDi, montos reales recibidos y conciliación."""
 
 from __future__ import annotations
 
 from ..extensions import db
 from ..timeutil import utcnow
 
-PAYMENT_KINDS = ("full", "deposit", "balance")
-PAYMENT_METHODS = ("codi_qr", "codi_push", "manual")
-PAYMENT_STATUSES = ("pending", "paid", "expired")
-REVIEW_REASONS = (
-    "amount_mismatch",
-    "exceeds_balance",
-    "qr_paid_twice",
-    "paid_after_cancel",
-    "insufficient_stock",
-    "printed_qr_inactive",
-)
-REVIEW_RESOLUTIONS = ("accepted", "rejected")
+TIPOS_PAGO = ("Anticipo", "Saldo", "Total")
+METODOS_PAGO = ("CoDi", "Efectivo", "Transferencia")
+CANALES_COBRO = ("QR", "Push", "QRImprimible", "Manual")
+ESTADOS_PAGO = ("Pendiente", "Pagado", "Vencido", "Cancelado")
+MOTIVOS_REVISION = ("MontoDistinto", "QRPagadoDosVeces", "PagoDeMas")
+RESOLUCIONES_REVISION = ("Aceptado", "Rechazado")
 
 
-class Payment(db.Model):
-    __tablename__ = "payments"
+class Pago(db.Model):
+    __tablename__ = "pagos"
     __table_args__ = (
-        db.CheckConstraint(f"kind IN {PAYMENT_KINDS}", name="ck_payments_kind"),
-        db.CheckConstraint(f"method IN {PAYMENT_METHODS}", name="ck_payments_method"),
-        db.CheckConstraint(f"status IN {PAYMENT_STATUSES}", name="ck_payments_status"),
+        db.CheckConstraint("monto > 0", name="ck_pagos_monto_positive"),
+        db.CheckConstraint("montorecibido IS NULL OR montorecibido >= 0", name="ck_pagos_montorecibido_non_negative"),
+        db.CheckConstraint(f"tipopago IN {TIPOS_PAGO}", name="ck_pagos_tipopago"),
+        db.CheckConstraint(f"metodopago IN {METODOS_PAGO}", name="ck_pagos_metodopago"),
+        db.CheckConstraint(f"canalcobro IN {CANALES_COBRO}", name="ck_pagos_canalcobro"),
+        db.CheckConstraint(f"estado IN {ESTADOS_PAGO}", name="ck_pagos_estado"),
         db.CheckConstraint(
-            f"review_reason IS NULL OR review_reason IN {REVIEW_REASONS}",
-            name="ck_payments_review_reason",
+            f"motivorevision IS NULL OR motivorevision IN {MOTIVOS_REVISION}",
+            name="ck_pagos_motivorevision",
         ),
         db.CheckConstraint(
-            f"review_resolution IS NULL OR review_resolution IN {REVIEW_RESOLUTIONS}",
-            name="ck_payments_review_resolution",
+            f"resolucionrevision IS NULL OR resolucionrevision IN {RESOLUCIONES_REVISION}",
+            name="ck_pagos_resolucionrevision",
         ),
-        db.Index("ix_payments_codi_qr_id", "codi_qr_id"),  # normal, NO único (D6)
-        db.Index("ix_payments_status_expires_at", "status", "expires_at"),
-        db.UniqueConstraint("pey_transaction_id", name="uq_payments_pey_transaction_id"),
+        db.UniqueConstraint("codiqrid", name="ux_pagos_codiqrid"),
+        db.UniqueConstraint("peytransactionid", name="ux_pagos_peytransactionid"),
     )
 
-    id = db.Column(db.Integer, primary_key=True)
-    sale_id = db.Column(db.Integer, db.ForeignKey("sales.id"), nullable=False)
+    ridpago = db.Column(db.Integer, primary_key=True)
+    ridpedido = db.Column(db.Integer, db.ForeignKey("pedidos.ridpedido"), nullable=False)
+    ridqrimprimible = db.Column(db.Integer, db.ForeignKey("qrimprimibles.ridqrimprimible"), nullable=True)
 
-    kind = db.Column(db.String(20), nullable=False)
-    method = db.Column(db.String(20), nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="pending", server_default="pending")
+    monto = db.Column(db.Numeric(12, 2), nullable=False)  # monto esperado
+    montorecibido = db.Column(db.Numeric(12, 2), nullable=True)  # lo que de verdad cobró pey (0.01 en pruebas)
+    tipopago = db.Column(db.String(20), nullable=False, default="Total")
+    metodopago = db.Column(db.String(30), nullable=False, default="CoDi")
+    canalcobro = db.Column(db.String(20), nullable=False, default="QR")
+    referenciapago = db.Column(db.String(150), nullable=True)
+    concepto = db.Column(db.String(100), nullable=True)
+    codiqrid = db.Column(db.String(100), nullable=True)
+    venceen = db.Column(db.DateTime(timezone=True), nullable=True)
+    telefonopush = db.Column(db.String(10), nullable=True)
+    peytransactionid = db.Column(db.String(100), nullable=True)
+    trackingkey = db.Column(db.String(100), nullable=True)
+    estado = db.Column(db.String(20), nullable=False, default="Pendiente")
+    pagadoen = db.Column(db.DateTime(timezone=True), nullable=True)
+    motivorevision = db.Column(db.String(30), nullable=True)
+    resolucionrevision = db.Column(db.String(20), nullable=True)
+    nota = db.Column(db.Text, nullable=True)
+    fechapago = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
 
-    amount = db.Column(db.Numeric(12, 2), nullable=False)  # pedido
-    amount_received = db.Column(db.Numeric(12, 2), nullable=True)  # lo que de verdad llegó
+    # Compatibilidad con v1 Payment
+    @property
+    def id(self) -> int:
+        return self.ridpago
 
-    codi_qr_id = db.Column(db.String(100), nullable=True)
-    qr_string = db.Column(db.Text, nullable=True)
-    expires_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    push_phone = db.Column(db.String(10), nullable=True)
+    @property
+    def sale_id(self) -> int:
+        return self.ridpedido
 
-    pey_transaction_id = db.Column(db.String(100), nullable=True)
-    tracking_key = db.Column(db.String(100), nullable=True)
-    note = db.Column(db.Text, nullable=True)
+    @property
+    def kind(self) -> str:
+        return "deposit" if self.tipopago == "Anticipo" else "full"
 
-    review_reason = db.Column(db.String(30), nullable=True)
-    review_resolution = db.Column(db.String(20), nullable=True)
-    reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    review_note = db.Column(db.Text, nullable=True)
+    @property
+    def method(self) -> str:
+        if self.canalcobro == "Push":
+            return "codi_push"
+        if self.canalcobro == "QR":
+            return "codi_qr"
+        return "manual"
 
-    paid_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    @property
+    def status(self) -> str:
+        return self.estado.lower()
+
+    @property
+    def amount_received(self):
+        return self.montorecibido
+
+    @property
+    def codi_qr_id(self):
+        return self.codiqrid
+
+    @property
+    def pey_transaction_id(self):
+        return self.peytransactionid
+
+    @property
+    def tracking_key(self):
+        return self.trackingkey
+
+    @property
+    def push_phone(self):
+        return self.telefonopush
+
+    @property
+    def paid_at(self):
+        return self.pagadoen
+
+    @property
+    def created_at(self):
+        return self.fechapago
+
+
+# Alias
+Payment = Pago

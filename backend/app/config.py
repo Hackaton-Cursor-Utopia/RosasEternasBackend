@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Cargar .env de inmediato antes de evaluar la clase Config
+_backend_env = Path(__file__).resolve().parent.parent / ".env"
+_root_env = Path(__file__).resolve().parent.parent.parent / ".env"
+if _backend_env.exists():
+    load_dotenv(_backend_env)
+if _root_env.exists():
+    load_dotenv(_root_env)
 
 
 def normalize_database_url(url: str | None) -> str | None:
@@ -20,7 +30,10 @@ def normalize_database_url(url: str | None) -> str | None:
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-cambiar-en-produccion")
 
-    SQLALCHEMY_DATABASE_URI = normalize_database_url(os.environ.get("DATABASE_URL"))
+    SQLALCHEMY_DATABASE_URI = normalize_database_url(
+        os.environ.get("DATABASE_URL")
+        or "postgresql+psycopg://postgres:postgres@localhost:5432/RosasEternas"
+    )
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_size": 5, "max_overflow": 5}
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 

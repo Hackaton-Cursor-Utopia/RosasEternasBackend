@@ -1,89 +1,222 @@
-"""BORRADOR ER v1 - pendiente de visto bueno de Ernesto. sales y sale_items.
-
-Cambios respecto a la lista original de Ernesto, todos del diseño (D4, D10,
-D11, 3.1, 5.1): CHECK (id < 9000000) para reservar el rango de QR imprimible,
-`channel`, `public_token_hash`, `needs_review` separado de `status` (se quita
-`revisar` como valor de status), `payment_plan`/`deposit_amount`, totales y
-saldos guardados (no vista), y las marcas de stock/cancelación.
-"""
+"""Modelos de Pedidos, Detalles, Personalización, Extras, Dedicatorias y Envíos (v2.2)."""
 
 from __future__ import annotations
 
 from ..extensions import db
 from ..timeutil import utcnow
 
-SALE_STATUSES = ("pending", "paid", "cancelled", "expired")
-PAYMENT_STATUSES = ("pending", "partial", "paid")
-SALE_CHANNELS = ("pos", "shop", "printed_qr")
-PAYMENT_PLANS = ("full", "deposit")
+ESTADOS_PEDIDO = ("Pendiente", "Taller", "Listo", "EnRuta", "Entregado", "Cancelado")
+ESTADOS_PAGO = ("pending", "partial", "paid", "revisar")
+CANALES = ("TiendaWeb", "PuntoVenta", "Express")
+MODALIDADES = ("Completo", "Anticipo")
+TIPOS_ENTREGA = ("Envio", "Recoger")
 
 
-class Sale(db.Model):
-    __tablename__ = "sales"
+class Pedido(db.Model):
+    __tablename__ = "pedidos"
     __table_args__ = (
-        db.CheckConstraint("id < 9000000", name="ck_sales_id_below_printable_qr_range"),
-        db.CheckConstraint(f"status IN {SALE_STATUSES}", name="ck_sales_status"),
-        db.CheckConstraint(f"payment_status IN {PAYMENT_STATUSES}", name="ck_sales_payment_status"),
-        db.CheckConstraint(f"channel IN {SALE_CHANNELS}", name="ck_sales_channel"),
-        db.CheckConstraint(f"payment_plan IN {PAYMENT_PLANS}", name="ck_sales_payment_plan"),
-        db.Index("ix_sales_status_created_at", "status", "created_at"),
-        db.Index("ix_sales_channel_created_at", "channel", "created_at"),
+        db.CheckConstraint("ridpedido BETWEEN 1 AND 8999999", name="ck_pedidos_ridpedido_range"),
+        db.CheckConstraint(f"estadopedido IN {ESTADOS_PEDIDO}", name="ck_pedidos_estadopedido"),
+        db.CheckConstraint(f"estadopago IN {ESTADOS_PAGO}", name="ck_pedidos_estadopago"),
+        db.CheckConstraint(f"canal IN {CANALES}", name="ck_pedidos_canal"),
+        db.CheckConstraint(f"modalidadpago IN {MODALIDADES}", name="ck_pedidos_modalidadpago"),
+        db.CheckConstraint(f"tipoentrega IN {TIPOS_ENTREGA}", name="ck_pedidos_tipoentrega"),
+        db.Index("ix_pedidos_estado_fecha", "estadopedido", "fechapedido"),
+        db.Index("ix_pedidos_estadopago", "estadopago"),
     )
 
-    id = db.Column(db.Integer, primary_key=True)
-    channel = db.Column(db.String(20), nullable=False, default="pos", server_default="pos")
-    status = db.Column(db.String(20), nullable=False, default="pending", server_default="pending")
-    payment_status = db.Column(db.String(20), nullable=False, default="pending", server_default="pending")
-    needs_review = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
+    ridpedido = db.Column(db.Integer, primary_key=True)
+    folio = db.Column(db.String(20), unique=True, nullable=False)
+    tokenseguimiento = db.Column(db.String(64), unique=True, nullable=False)
+    ridsujeto = db.Column(db.Integer, db.ForeignKey("sujetos.ridsujeto"), nullable=False)
+    ridempleadovendedor = db.Column(db.Integer, db.ForeignKey("empleados.ridempleado"), nullable=True)
+    canal = db.Column(db.String(20), nullable=False, default="TiendaWeb")
+    origencontacto = db.Column(db.String(20), nullable=True)
+    tipoentrega = db.Column(db.String(20), nullable=False, default="Envio")
+    ridsucursalrecoger = db.Column(db.Integer, db.ForeignKey("sucursales.ridsucursal"), nullable=True)
+    fechaentregaprogramada = db.Column(db.DateTime(timezone=True), nullable=True)
+    estadopedido = db.Column(db.String(20), nullable=False, default="Pendiente")
+    modalidadpago = db.Column(db.String(20), nullable=False, default="Completo")
 
-    payment_plan = db.Column(db.String(20), nullable=False, default="full", server_default="full")
-    deposit_amount = db.Column(db.Numeric(12, 2), nullable=True)
+    subtotal = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    iva = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    costoenvio = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    costoextras = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    total = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    montopagado = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    saldo = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    estadopago = db.Column(db.String(20), nullable=False, default="pending")
 
-    subtotal = db.Column(db.Numeric(12, 2), nullable=False)
-    tax_total = db.Column(db.Numeric(12, 2), nullable=False)
-    total = db.Column(db.Numeric(12, 2), nullable=False)
+    liquidadoen = db.Column(db.DateTime(timezone=True), nullable=True)
+    stockapartadoen = db.Column(db.DateTime(timezone=True), nullable=True)
+    notainterna = db.Column(db.Text, nullable=True)
+    motivocancelacion = db.Column(db.Text, nullable=True)
+    fechapedido = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    actualizadoen = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
-    amount_paid = db.Column(db.Numeric(12, 2), nullable=False, default="0", server_default="0")
-    balance = db.Column(db.Numeric(12, 2), nullable=False)
+    # Relaciones
+    cliente = db.relationship("Sujeto", backref="pedidos")
+    empleado = db.relationship("Empleado", backref="pedidos_atendidos")
+    sucursal_recoger = db.relationship("Sucursal")
+    detalles = db.relationship("DetallePedido", backref="pedido", lazy="selectin", cascade="all, delete-orphan")
+    envio = db.relationship("Envio", backref="pedido", uselist=False, cascade="all, delete-orphan")
+    pagos = db.relationship("Pago", backref="pedido", lazy="selectin")
 
-    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=True)
-    public_token_hash = db.Column(db.String(64), nullable=True, unique=True)
-    printable_qr_id = db.Column(db.Integer, db.ForeignKey("printable_qrs.id"), nullable=True)
+    # Compatibilidad con v1 Sale
+    @property
+    def id(self) -> int:
+        return self.ridpedido
 
-    notes = db.Column(db.Text, nullable=True)
+    @property
+    def status(self) -> str:
+        return self.estadopedido.lower()
 
-    stock_committed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    stock_released_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    @property
+    def payment_status(self) -> str:
+        return self.estadopago
 
-    cancelled_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    cancel_reason = db.Column(db.Text, nullable=True)
-    settled_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    @property
+    def payment_plan(self) -> str:
+        return "deposit" if self.modalidadpago == "Anticipo" else "full"
 
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    @property
+    def amount_paid(self):
+        return self.montopagado
 
-    items = db.relationship("SaleItem", backref="sale", lazy="selectin")
-    payments = db.relationship("Payment", backref="sale", lazy="selectin")
-    customer = db.relationship("Customer")
+    @property
+    def balance(self):
+        return self.saldo
+
+    @property
+    def tax_total(self):
+        return self.iva
+
+    @property
+    def created_at(self):
+        return self.fechapedido
+
+    @property
+    def items(self):
+        return self.detalles
+
+    @property
+    def customer_id(self):
+        return self.ridsujeto
+
+    @property
+    def customer(self):
+        return self.cliente
+
+    @property
+    def notes(self):
+        return self.notainterna
+
+    @property
+    def stock_committed_at(self):
+        return self.stockapartadoen
 
 
-class SaleItem(db.Model):
-    __tablename__ = "sale_items"
-    __table_args__ = (
-        db.CheckConstraint("qty BETWEEN 1 AND 99", name="ck_sale_items_qty_range"),
-    )
+class DetallePedido(db.Model):
+    __tablename__ = "detallepedido"
 
-    id = db.Column(db.Integer, primary_key=True)
-    sale_id = db.Column(db.Integer, db.ForeignKey("sales.id"), nullable=False)
-    # NULL si es un renglón express sin producto de catálogo (D5, 4.2).
-    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=True)
-    name = db.Column(db.String(200), nullable=False)
-    from_stock = db.Column(db.Boolean, nullable=False, default=True, server_default="true")
-    qty = db.Column(db.Integer, nullable=False)
+    riddetalle = db.Column(db.Integer, primary_key=True)
+    ridpedido = db.Column(db.Integer, db.ForeignKey("pedidos.ridpedido"), nullable=False)
+    ridproducto = db.Column(db.Integer, db.ForeignKey("productos.ridproducto"), nullable=True)
+    nombreproducto = db.Column(db.String(150), nullable=False)
+    descripcion = db.Column(db.Text, nullable=True)
+    cantidad = db.Column(db.Integer, nullable=False, default=1)
+    preciounitario = db.Column(db.Numeric(12, 2), nullable=False)
+    tasaiva = db.Column(db.Numeric(5, 4), nullable=False, default="0.1600")
+    iva = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    subtotal = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    total = db.Column(db.Numeric(12, 2), nullable=False, default=0)
 
-    unit_price_net = db.Column(db.Numeric(12, 2), nullable=False)
-    tax_rate = db.Column(db.Numeric(4, 4), nullable=False)
-    unit_price = db.Column(db.Numeric(12, 2), nullable=False)  # precio final, con IVA
+    producto = db.relationship("Producto")
+    personalizacion = db.relationship("DetallePersonalizacion", backref="detalle", uselist=False, cascade="all, delete-orphan")
+    extras = db.relationship("DetalleExtra", backref="detalle", lazy="selectin", cascade="all, delete-orphan")
+    dedicatoria = db.relationship("Dedicatoria", backref="detalle", uselist=False, cascade="all, delete-orphan")
 
-    line_subtotal = db.Column(db.Numeric(12, 2), nullable=False)
-    line_tax = db.Column(db.Numeric(12, 2), nullable=False)
-    line_total = db.Column(db.Numeric(12, 2), nullable=False)
+    # Compatibilidad con v1 SaleItem
+    @property
+    def id(self) -> int:
+        return self.riddetalle
+
+    @property
+    def name(self) -> str:
+        return self.nombreproducto
+
+    @property
+    def qty(self) -> int:
+        return self.cantidad
+
+    @property
+    def unit_price(self):
+        return self.preciounitario
+
+    @property
+    def line_subtotal(self):
+        return self.subtotal
+
+    @property
+    def line_tax(self):
+        return self.iva
+
+    @property
+    def line_total(self):
+        return self.total
+
+
+class DetallePersonalizacion(db.Model):
+    __tablename__ = "detallepersonalizacion"
+
+    riddetallepersonalizacion = db.Column(db.Integer, primary_key=True)
+    riddetallepedido = db.Column(db.Integer, db.ForeignKey("detallepedido.riddetalle"), nullable=False, unique=True)
+    cantidadrosas = db.Column(db.Integer, nullable=False)
+    precioporrosa = db.Column(db.Numeric(12, 2), nullable=False)
+    ridatributorosa = db.Column(db.Integer, db.ForeignKey("catalogodescriptivo.riddescriptivo"), nullable=True)
+    ridatributoliston = db.Column(db.Integer, db.ForeignKey("catalogodescriptivo.riddescriptivo"), nullable=True)
+    ridatributopapel = db.Column(db.Integer, db.ForeignKey("catalogodescriptivo.riddescriptivo"), nullable=True)
+
+
+class DetalleExtra(db.Model):
+    __tablename__ = "detalleextras"
+
+    riddetalleextra = db.Column(db.Integer, primary_key=True)
+    riddetallepedido = db.Column(db.Integer, db.ForeignKey("detallepedido.riddetalle"), nullable=False)
+    riddescriptivoextra = db.Column(db.Integer, db.ForeignKey("catalogodescriptivo.riddescriptivo"), nullable=False)
+    cantidad = db.Column(db.Integer, nullable=False, default=1)
+    preciounitario = db.Column(db.Numeric(12, 2), nullable=False)
+
+
+class Dedicatoria(db.Model):
+    __tablename__ = "dedicatorias"
+
+    riddedicatoria = db.Column(db.Integer, primary_key=True)
+    riddetallepedido = db.Column(db.Integer, db.ForeignKey("detallepedido.riddetalle"), nullable=False, unique=True)
+    para = db.Column(db.String(100), nullable=True)
+    departede = db.Column(db.String(100), nullable=True)
+    mensaje = db.Column(db.Text, nullable=True)
+
+
+class Envio(db.Model):
+    __tablename__ = "envios"
+
+    ridenvio = db.Column(db.Integer, primary_key=True)
+    ridpedido = db.Column(db.Integer, db.ForeignKey("pedidos.ridpedido"), nullable=False, unique=True)
+    nombrereceptor = db.Column(db.String(150), nullable=True)
+    telefonoreceptor = db.Column(db.String(10), nullable=True)
+    callenumero = db.Column(db.String(150), nullable=False)
+    interior = db.Column(db.String(30), nullable=True)
+    colonia = db.Column(db.String(100), nullable=False)
+    alcaldia = db.Column(db.String(100), nullable=True)
+    codigopostal = db.Column(db.String(5), nullable=False)
+    ciudad = db.Column(db.String(60), nullable=False, default="CDMX")
+    referencias = db.Column(db.Text, nullable=True)
+    paqueteria = db.Column(db.String(60), nullable=True)
+    estadoenvio = db.Column(db.String(20), nullable=False, default="Pendiente")
+    notasenvio = db.Column(db.Text, nullable=True)
+
+
+# Aliases
+Sale = Pedido
+SaleItem = DetallePedido

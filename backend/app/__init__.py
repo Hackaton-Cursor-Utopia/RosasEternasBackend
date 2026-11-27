@@ -48,9 +48,11 @@ def create_app(config_name: str | None = None) -> Flask:
 def register_blueprints(app: Flask) -> None:
     from .blueprints.alerts import bp as alerts_bp
     from .blueprints.auth import bp as auth_bp
+    from .blueprints.catalogos import bp as catalogos_bp
     from .blueprints.customers import bp as customers_bp
     from .blueprints.health import bp as health_bp
     from .blueprints.internal import bp as internal_bp
+    from .blueprints.pagos import bp as pagos_bp
     from .blueprints.products import bp as products_bp
     from .blueprints.sales import bp as sales_bp
     from .blueprints.shop import bp as shop_bp
@@ -65,6 +67,8 @@ def register_blueprints(app: Flask) -> None:
         products_bp,
         customers_bp,
         sales_bp,
+        pagos_bp,
+        catalogos_bp,
         alerts_bp,
         webhooks_bp,
         shop_bp,
