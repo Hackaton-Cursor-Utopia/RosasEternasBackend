@@ -1,0 +1,418 @@
+# API del backend de Rosas Eternas
+
+Contrato vigente (30 nov 2026), sobre el esquema v2.3 de `DataBase/`. Para Leonardo.
+Los ejemplos salen del backend real con un pey falso. Reemplaza a la sección 4 de
+`DISENO_BACKEND_DAVID.md` donde difieran.
+
+## 1. Levantar el backend en desarrollo (puerto 8080)
+
+El proxy de Vite apunta a `127.0.0.1:8080` (el 5000 lo usa macOS).
+
+```bash
+cd Backend
+python -m venv .venv && source .venv/bin/activate      # una sola vez
+pip install -r requirements-dev.txt                    # una sola vez
+cp .env.example .env     # si no existe; deja FLASK_ENV=development (sin definir se asume production)
+docker compose up -d db                                # o cualquier Postgres 16 local
+flask db upgrade                                       # crea el esquema v2.3
+psql "postgresql://rosas:rosas@127.0.0.1:5433/rosas_eternas" -f ../DataBase/seed.sql       # obligatorio
+psql "postgresql://rosas:rosas@127.0.0.1:5433/rosas_eternas" -f ../DataBase/seed_data.sql  # arreglos de ejemplo
+flask create-user miguel                               # pide la contraseña (10+ caracteres)
+python wsgi.py                                         # http://127.0.0.1:8080
+```
+
+- En la máquina del equipo con `~/.rosas-tools`, en lugar del entorno virtual:
+  `source ~/.rosas-tools/env.sh`.
+- Los comandos `flask ...` se corren desde `Backend/` (usan `.flaskenv` y `.env`).
+- En vez de `flask create-user` se puede llenar `ADMIN_PASSWORD` en `.env`: si no hay
+  usuarios, `python wsgi.py` crea `ADMIN_USERNAME` al arrancar.
+- Una base local que tenga el borrador v1 (revisión `fadbb84c40bc`) se recrea:
+  borrar el esquema `public` y volver a correr `flask db upgrade`.
+- Pruebas: `python -m pytest` (usa `TEST_DATABASE_URL`, que **se borra** en cada corrida).
+
+### Comprobar las credenciales de pey
+
+```bash
+cd Backend && flask pey-check
+```
+
+Hace un solo `GET /transaction/api-key` (no crea cobros). Muestra el código de estado y
+un mensaje: `200 OK`, `401` (llave rechazada), `429`, `5xx` o error de red. No imprime
+la llave ni datos de pagadores. Sale con código 0 solo si pey aceptó la llave.
+No comprueba `PEY_WEBHOOK_SECRET`.
+
+### Detrás del proxy de Vite
+
+- Abrir el front en **`http://localhost:5173`** (el valor de `APP_ORIGIN`). Si se abre con
+  `127.0.0.1` u otra IP (celular en la red local), agregar ese origen separado por comas:
+  `APP_ORIGIN=http://localhost:5173,http://127.0.0.1:5173`. Si no, todo POST responde 403.
+- La cookie es `HttpOnly`, `SameSite=Lax` y sin `Secure` en desarrollo; viaja por el proxy
+  con `credentials: 'include'` (lo que ya hace `api/client.ts`). No hay CORS.
+
+## 2. Reglas generales
+
+- JSON. Dinero como **string** con 2 decimales (`"350.00"`), salvo en las rutas del contrato
+  heredado del front (`/api/pedidos`, `/api/pagos/*`, campos en español de productos y
+  catálogos), que usan números. Fechas ISO 8601 UTC con `Z`.
+- Los montos los calcula el servidor. Un `total`, precio o `pagadoHoy` del cliente se ignora.
+- Auth: **P** pública (con límite de peticiones), **S** sesión de Miguel, **F** firma de pey,
+  **T** header `X-Internal-Token`.
+- Errores:
+
+```json
+{"error": "El monto ($999.00) es mayor al saldo pendiente ($490.00).",
+ "code": "AMOUNT_EXCEEDS_BALANCE", "details": {"balance": "490.00"}, "request_id": "ab786c5c"}
+```
+
+| HTTP | `code` | Cuándo |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Datos inválidos (`details.fields`) |
+| 400 | `INVALID_IMAGE` | La imagen no es JPG/PNG/WebP, pesa más de 5 MB o está dañada |
+| 400 | `PEY_MAX_AMOUNT` | Ambiente de pruebas: el cobro supera `PEY_MAX_AMOUNT` (0.01) |
+| 401 | `UNAUTHENTICATED`, `INVALID_CREDENTIALS`, `INVALID_SIGNATURE` | Sin sesión, login fallido, firma de webhook |
+| 403 | `FORBIDDEN_ORIGIN` | `Origin` distinto de `APP_ORIGIN` |
+| 404 / 405 | `NOT_FOUND`, `METHOD_NOT_ALLOWED` | |
+| 409 | `OUT_OF_STOCK`, `PRICE_CHANGED`, `SALE_NOT_PAYABLE`, `AMOUNT_EXCEEDS_BALANCE`, `INVALID_TRANSITION`, `CONFLICT` | |
+| 413 | `PAYLOAD_TOO_LARGE` | Más de 6 MB (imágenes) o 256 KB (JSON) |
+| 429 | `RATE_LIMITED` | Demasiadas peticiones |
+| 502 | `PEY_REJECTED` | pey respondió 4xx (`details.pey_status`) |
+| 503 | `PEY_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, `DB_UNAVAILABLE`, `NOT_CONFIGURED` | pey (sin llave, caído o sin respuesta), R2, base, webhook sin secreto |
+| 500 | `INTERNAL_ERROR` | Cualquier otro |
+
+El backend **nunca** repite solo un `POST` a pey (salvo 429). Si un cobro **QR** falla con
+502/503 no queda venta ni cobro guardado y se puede reintentar.
+
+**Con notificación push es distinto:** si pey no responde (503 con
+`details.push_may_have_been_sent: true`), la notificación **puede haber llegado** al celular.
+No se guarda la venta ni el cobro, pero sí el intento: hay que revisar el celular antes de
+reenviar. El servidor rechaza otro envío a ese número durante 60 s (429) y admite como máximo
+**3 intentos por teléfono cada 10 minutos**, contando los fallidos, también con sesión
+(`details.retry_after_seconds`). Si esa notificación perdida se paga, entra por el webhook o la
+conciliación (como cobro de la venta o como "pago sin pedido").
+
+## 3. Tabla de endpoints
+
+### Salud y sesión
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
+|---|---|---|---|---|
+| `GET /api/health` | P | | 200 `{status, db, version}` | 503 |
+| `POST /api/auth/login` | P (5/min, 20/h) | `{username, password}` | 200 `{user:{id,username,name,role}}` + cookie | 401, 429 |
+| `POST /api/auth/logout` | S | | 204 | 401 |
+| `GET /api/auth/me` | S | | 200 `{user}` | 401 |
+
+Tras 10 contraseñas erróneas la cuenta se bloquea 15 minutos (mismo mensaje genérico). El bloqueo
+no aplica a un equipo donde ya se inició sesión (cookie `rosas_device`, 180 días, se invalida al
+cambiar la contraseña), para que un tercero no deje fuera a Miguel.
+
+### Productos, catálogos e imágenes
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
+|---|---|---|---|---|
+| `GET /api/products` | P / S | `?q&category&seasonal&out_of_stock&limit&offset`; con sesión, `?active` | 200 **arreglo** de Producto. Sin sesión solo activos | |
+| `GET /api/products/:id` | P / S | | 200 Producto | 404 |
+| `POST /api/products` | S | `name`/`nombre`, `price_net` **o** `precioUnitario` (con IVA), `stock`, `description`, `image_url`, `piezas`, `categoria`, `ocasion`, `coleccion` (claves), `color`, `badge`, `tipo`, `tax_rate`, `montoAnticipo`, `is_seasonal`, `estado` (`activo`,`inactivo`,`agotado`), `sku` | 201 Producto | 400, 409 SKU |
+| `PUT /api/products/:id` | S | Los mismos, parciales (`is_active:false` desactiva) | 200 Producto; borra la foto anterior de R2 después de guardar | 400, 404, 409 |
+| `POST /api/uploads/image` | S | multipart, campo `imagen` | 201 `{url}` | 400, 413, 503 |
+| `GET /api/catalogos` | P / S | | 200 `{catálogo: [Opción]}`; sin sesión solo activas | |
+| `GET /api/catalogos/:nombre` | P / S | | 200 `[Opción]` | |
+| `POST /api/catalogos/:nombre` | S | `{nombre, clave?, valorhex?, icono?, valornumerico?, precioextra?, orden?, activo?, image_url?}` | 201 Opción | 400, 404 |
+| `PUT`/`PATCH /api/catalogos/items/:id` | S | Parciales | 200 Opción | 400, 404 |
+| `DELETE /api/catalogos/items/:id` | S | | 200 (solo desactiva) | 404 |
+
+No existe `DELETE` de productos. `precioextra` es **sin IVA**. Con `precioUnitario` se guarda
+`precio / 1.16`, así que algunos precios finales pueden diferir en $0.01.
+
+Producto (extracto):
+
+```json
+{"id": "1", "sku": "DE-001", "nombre": "Ramo Café Toffee", "piezas": 12, "stock": 5,
+ "estado": "activo", "precioUnitario": 350, "montoAnticipo": 175, "tasaIva": 0.16,
+ "image_url": null, "ocasion": null, "coleccion": null,
+ "name": "Ramo Café Toffee", "price_net": "301.72", "tax_rate": "0.16",
+ "tax_amount": "48.28", "price_final": "350.00", "is_active": true}
+```
+
+### Ventas (panel)
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
+|---|---|---|---|---|
+| `POST /api/sales` | S | Ver abajo | 201 `{sale, payment\|null, order_token}`; **200** si era un doble envío con push (`order_token: null`) | 400, 404, 409, 429, 502, 503 |
+| `GET /api/sales` | S | `?from&to` (AAAA-MM-DD, hora CDMX), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}` (el resumen no suma canceladas) | 400 |
+| `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
+| `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
+| `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
+| `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado}` | 200 Venta | 404, 409 |
+| `POST /api/payments/:id/review` | S | `{decision: accept\|reject, note?}` | 200 `{sale, payment}` | 404, 409 |
+| `GET /api/sales/export.csv` | S | `?by=payment\|sale` y los filtros de la lista | CSV UTF-8 con BOM | 400 |
+
+Cuerpo de `POST /api/sales`:
+
+```json
+{
+  "payment_plan": "deposit",
+  "deposit": {"type": "percent", "value": 30},
+  "items": [
+    {"product_id": 1, "qty": 2},
+    {"product_id": 1, "qty": 1, "made_to_order": true},
+    {"express": {"name": "Ramo por encargo", "unit_price": "450.00", "save_to_inventory": false}},
+    {"custom": {"roses": 12, "ribbon": "morado", "paper": "marfil", "rose_color": "vino-tinto"},
+     "extras": [{"key": "perlas"}], "dedication": {"to": "Ana", "from": "Luis", "message": "..."}}
+  ],
+  "customer": {"name": "Laura Pérez", "phone": "5512345678", "email": null, "accepts_whatsapp": false},
+  "charge": {"method": "qr", "expiration_minutes": 15},
+  "delivery": {"type": "delivery", "address": {"street": "Amsterdam 88", "neighborhood": "Condesa", "postal_code": "06100"}},
+  "expected_total": null,
+  "contact_origin": "WhatsApp",
+  "notes": ""
+}
+```
+
+- `payment_plan`: `full` (por omisión) o `deposit`. Con anticipo se manda `deposit_amount`
+  (`0 < x < total`) o `deposit` (`percent`/`amount`), y `customer` es obligatorio.
+- Cada renglón lleva exactamente uno de `product_id`, `express` (precio final con IVA) o
+  `custom` (tarifa por rosa sin IVA, desde `TarifasPorRosa`).
+- `charge.method`: `qr`, `push`, `manual` (efectivo o transferencia, queda pagado) o `none`.
+  Vigencia: 6 minutos a 7 días (por omisión 15 min).
+- `delivery` omitido = recoger en la sucursal por omisión. `pickup` acepta `branch_id` o `branch_name`.
+- `total = subtotal + extras_total + tax_total + shipping_cost`.
+- Si se usa `payment_plan: deposit` con `charge.method: none`, el monto del anticipo no se
+  guarda: se manda como `amount` al cobrar.
+
+Respuesta (extracto de un anticipo de $210 ya pagado):
+
+```json
+{"id": 1, "folio": "DE-261130-5653B", "channel": "pos",
+ "status": "pending", "order_status": "Pendiente", "payment_status": "partial", "needs_review": false,
+ "payment_plan": "deposit", "deposit_amount": "210.00",
+ "subtotal": "603.44", "extras_total": "0.00", "shipping_cost": "0.00", "tax_total": "96.56", "total": "700.00",
+ "amount_paid": "210.00", "balance": "490.00",
+ "customer": {"id": 3, "name": "Laura Pérez", "phone": "5512345678", "walk_in": false},
+ "items": [{"id": 1, "product_id": 1, "name": "Ramo Café Toffee", "qty": 2, "from_stock": true,
+            "stock_taken": 2, "unit_price": "350.00", "unit_price_net": "301.72", "tax_rate": "0.16",
+            "line_subtotal": "603.44", "line_tax": "96.56", "line_total": "700.00",
+            "personalization": null, "extras": [], "dedication": null, "description": null}],
+ "payments": [{"id": 1, "kind": "deposit", "method": "codi_qr", "status": "paid",
+               "amount": "210.00", "amount_received": "210.00", "num_ref": "1",
+               "codi_qr_id": "…", "qr_string": null, "expires_at": "2026-11-30T07:44:50Z",
+               "pey_transaction_id": "01…", "tracking_key": "0192191042", "paid_at": "2026-11-30T07:29:50Z",
+               "counted": true, "review_reason": null, "review_resolution": null}],
+ "delivery": {"type": "pickup", "branch": {"id": 1, "name": "Atelier Coyoacán (Matriz)"}, "address": null, "scheduled_at": null},
+ "stock_committed_at": "2026-11-30T07:29:50Z", "settled_at": null, "cancelled_at": null, "cancel_reason": null}
+```
+
+Estados:
+
+- `status`: `pending`, `paid`, `expired` (el cobro venció sin ningún pago) o `cancelled`.
+- `order_status`: avance del taller (`Pendiente`, `Taller`, `Listo`, `EnRuta`, `Entregado`, `Cancelado`).
+- `payment_status`: `pending`, `partial`, `paid` o `revisar`.
+- Cobro `status`: `pending`, `paid`, `expired`, `cancelled`. El QR se dibuja con `qr_string`
+  **tal cual** (`qrcode.react`, nivel M); solo viene mientras el cobro se pueda pagar.
+- `review_reason`: `amount_mismatch`, `qr_paid_twice`, `exceeds_balance`, `paid_after_cancel`
+  (no cuentan hasta aceptarlos), `insufficient_stock`, `printed_qr_inactive` (cuentan).
+- Repetir un cobro igual (mismo método, monto y teléfono) devuelve el vigente, solo si hay saldo y
+  el monto cabe en él (si no, 409 `SALE_NOT_PAYABLE` o `AMOUNT_EXCEEDS_BALANCE`). Para reenviar o
+  generar otro se manda `force_new: true`.
+- Un cobro pendiente que ya no cabe en el saldo, o cuyo cobro sustituido ya se pagó, pasa a
+  `cancelled` (sin `qr_string`) en la venta y en la tienda. Es local: si se paga, va a revisión.
+- Un cobro nuevo cancela localmente el pendiente anterior. pey no permite anular un QR:
+  si alguien paga el anterior, se registra igual. Si se pagan el reemplazado y el que lo
+  sustituyó (o se cobra en efectivo y luego llega el QR), el segundo queda en revisión
+  (`exceeds_balance`) y no suma.
+- Doble envío: un segundo `POST /api/sales` con push **idéntico** (mismo canal y mismo cuerpo
+  completo: renglones, colores, extras, dedicatoria, entrega, notas, cliente y cobro) en menos de
+  60 s devuelve la venta ya creada. Si algo cambia, es otra venta. Un pedido web no cuenta como
+  duplicado del punto de venta.
+- Cancelar conserva los pagos recibidos; la devolución se hace fuera del sistema. Regresa
+  stock salvo que ya esté entregada (o `restock:false`).
+
+CSV `by=payment` (una fila por pago recibido; **para sumar, filtrar `estatus = Pagado`**):
+
+```
+fecha,folio,tipo_cobro,concepto,subtotal,iva,total,metodo,id_transaccion,estatus,clave_rastreo,venta_id,canal_cobro,cliente,estatus_venta,monto_esperado
+2026-11-30,DE-261130-5653B,Anticipo,Rosas Eternas #1,181.03,28.97,210.00,CoDi,01…,Pagado,0192191042,1,QR,Laura Pérez,Pendiente,210.00
+```
+
+### Clientes y saldos
+
+| Método y ruta | Auth | Query / cuerpo | Respuesta |
+|---|---|---|---|
+| `GET /api/customers` | S | `?q&phone&limit&offset` (autocompletar) | 200 `{items:[Customer], total}` |
+| `GET /api/customers/balances` | S | `?status=pending\|settled&q` | 200 `{items, summary:{customers,balance}}` |
+| `GET /api/customers/:id` | S | | 200 `{customer, sales, payments, totals}` |
+| `PUT /api/customers/:id` | S | `{name?, notes?}` (el teléfono no se edita) | 200 Customer |
+
+```json
+{"items": [{"customer": {"id": 3, "name": "Laura Pérez", "phone": "5512345678"},
+   "status": "pending", "status_label": "Anticipo pagado", "sales": 1, "open_sales": 1,
+   "products": ["Ramo Café Toffee"], "total": "700.00", "amount_paid": "210.00", "balance": "490.00",
+   "last_payment_at": "2026-11-30T07:29:50Z", "settled_at": null}],
+ "summary": {"customers": 1, "balance": "490.00"}}
+```
+
+Solo aparecen clientes con algún pago recibido (un pedido sin pagar no es deuda todavía).
+
+### Alertas (aviso "Recibiste $X")
+
+Se usa **consulta periódica** (no SSE): cada 3 s con una pantalla de cobro abierta y cada 15 s
+en el resto. Sonar una vez por `id` y reconocer al cerrar.
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta |
+|---|---|---|---|
+| `GET /api/alerts` | S | `?unacked=1` (por omisión), `limit` (20) | 200 `{items, server_time}` |
+| `POST /api/alerts/ack` | S | `{ids:[1,2]}` | 204 |
+
+```json
+{"items": [{"id": 1, "kind": "payment_received", "title": "Recibiste $210.00",
+   "message": "Laura Pérez pagó $210.00 (venta DE-261130-5653B). Saldo: $490.00.",
+   "amount": "210.00", "sale_id": 1, "folio": "DE-261130-5653B", "payment_id": 1,
+   "created_at": "2026-11-30T07:29:50Z", "acknowledged_at": null}],
+ "server_time": "2026-11-30T07:29:51Z"}
+```
+
+`kind`: `payment_received`, `payment_review`, `unmatched_payment`.
+
+### QR imprimible
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
+|---|---|---|---|---|
+| `GET /api/printable-qrs` | S | `?active&product_id` | 200 `{items}` | |
+| `POST /api/printable-qrs` | S | `{product_id, force_new?}` | 201 nuevo, o 200 si ya había uno vigente al mismo precio | 404, 409, 502, 503 |
+| `POST /api/printable-qrs/:id/deactivate` | S | | 200 | 404 |
+
+```json
+{"id": 1, "product_id": 1, "product_name": "Ramo Café Toffee", "amount": "350.00",
+ "num_ref": "9000000", "codi_qr_id": "…", "qr_string": "{\"TYP\":20, …}", "is_active": true}
+```
+
+Cada pago de un QR impreso crea una venta nueva. Según la documentación de pey un QR se puede
+pagar varias veces; **falta comprobarlo con $0.01 antes de imprimir** (pasos en la sección 6).
+
+### Tienda pública
+
+| Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
+|---|---|---|---|---|
+| `GET /api/shop/products` | P (60/min) | `?q&seasonal` | 200 `{items:[{id,name,description,category,pieces,color,badge,image_url,price,is_seasonal,available}]}` (activos y con stock) | 429 |
+| `POST /api/shop/quote` | P (60/min) / S | `{items:[{product_id\|custom, qty, extras?}], delivery_type?: pickup\|delivery}`; con sesión también renglones `express` | 200 desglose (abajo). No crea nada ni valida stock | 400, 404, 429 |
+| `POST /api/shop/orders` | P (5/min, 20/h) | `{items:[{product_id\|custom, qty, extras?, dedication?}], customer:{name,phone}, delivery?, pay_method: qr\|push, payment_plan?, expected_total?, notes?}` | 201 `{order_token, folio, order_number, status_api, status_url, total, shipping_cost, payment}` | 400, 409, 429, 502, 503 |
+| `GET /api/shop/orders/:token` | P (60/min) | | 200 estado, **sin datos del cliente** | 404, 429 |
+| `POST /api/shop/orders/:token/payments` | P (5/min, 20/h) | `{pay_method}` (solo sin cobro vigente) | 201 `{payment}` | 404, 409, 429 |
+
+```json
+{"order_number": 2, "folio": "DE-261130-WWXN6", "status": "pending", "payment_status": "pending",
+ "order_status": "Pendiente", "total": "350.00", "shipping_cost": "0.00",
+ "amount_paid": "0.00", "balance": "350.00",
+ "items": [{"name": "Ramo Café Toffee", "qty": 1, "unit_price": "350.00", "extras": []}],
+ "payment": {"method": "codi_qr", "status": "pending", "amount": "350.00",
+             "qr_string": "{\"TYP\":20, …}", "push_phone_masked": null, "expires_at": "2026-11-30T07:44:50Z"},
+ "can_retry": false}
+```
+
+Respuesta de `POST /api/shop/quote` (para mostrar totales antes de confirmar):
+
+```json
+{"items": [{"name": "Ramo personalizado 12 rosas", "qty": 1, "unit_price": "348.00", "line_total": "348.00",
+            "extras": [{"key": "perlas", "name": "Corona de Perlas Artesanal", "qty": 1, "line_total": "174.00"}]}],
+ "subtotal": "300.00", "extras_total": "150.00", "tax_total": "72.00", "shipping_cost": "120.00",
+ "total": "642.00", "deposit_allowed": false, "deposit_percent": "50", "deposit_amount": null}
+```
+
+`subtotal` y `extras_total` van sin IVA; `unit_price` y `line_total`, con IVA.
+`deposit_allowed` es verdadero con sesión o con `SHOP_ALLOW_DEPOSIT=1`. Para confirmar, se puede
+mandar `total` como `expected_total` y recibir 409 `PRICE_CHANGED` si cambió.
+
+Las rutas públicas nunca devuelven datos guardados de un cliente (el teléfono puede ser de otra
+persona): el nombre para la pantalla lo conserva el navegador. Un pedido web sin ningún pago no
+aparece en la ficha del cliente ni cambia sus datos; si el nombre capturado difiere, queda en las
+notas de la venta. Un segundo pedido web idéntico (todo el cuerpo igual) con push en menos de 60 s responde 429.
+
+La tienda cobra **solo el total** (`SHOP_ALLOW_DEPOSIT=0`). Máximo 3 notificaciones por
+teléfono cada 10 minutos. `status_url` supone la ruta `/pedidos?token=…`: la define el front.
+
+### Contrato heredado del front actual
+
+Funciona sin cambiar el front, salvo el login (sección 4).
+
+| Método y ruta | Auth | Cuerpo | Respuesta | Errores |
+|---|---|---|---|---|
+| `GET /api/pedidos` | S | `?limit&offset` | 200 arreglo `PedidoGuardado` | 401 |
+| `POST /api/pedidos` | P (5/min, 20/h) / S | `PedidoGuardado`; opcionales `productoId`, `cantidad`, `extras` (claves) | 201 `PedidoGuardado` con montos del servidor | 400, 404, 409, 429 |
+| `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado}` | 200 `{ok, pedido}` | 404, 409 |
+| `POST /api/pedidos/:folio/liquidar` | S | `{metodo?: efectivo\|transferencia, nota?}` | 200 `{ok, paymentId, pedido}`. **Registra un pago manual** por el saldo (no es CoDi) | 404, 409 |
+| `POST /api/pagos/solicitar-codi` | P (5/min, 30/h) / S | `{folio, telefono, monto?}` (sin sesión el teléfono debe ser el del pedido y `monto` se ignora) | 200 `{ok, mensaje, estatus:"SOLICITUD_ENVIADA", pushId, paymentId, montoCobrado, expiresAt}` | 400, 404, 409, 429, 502, 503 |
+| `POST /api/pagos/solicitar-qr` | S | `{folio, monto?}` de un pedido **ya registrado** | 200 `{ok, folio, qrString, codiQrId, paymentId, montoCobrado, montoOriginal, expiresAt}` | 400, 404, 409, 502, 503 |
+| `GET /api/pagos/estado/:folio` | P (60/min) | | 200 `{folio, estatus: PENDIENTE\|APROBADO, monto, saldo, anticipoPagado, revisar, fechaPago}`. `APROBADO` solo con el saldo pagado | 429 |
+
+- El arreglo se identifica por `productoId` o por nombre exacto. Un nombre
+  `Ramo [Personalizado] N Rosas …` se cobra con la tarifa por rosa.
+- `pagadoHoy` en la respuesta del `POST` es lo que **toca pagar**; en los listados, lo ya
+  pagado. Campos nuevos sin ambigüedad: `montoPagado` y `montoPorPagar`.
+- `estadoPago`: `pendiente`, `pagado` o `verificando` (en revisión).
+- Un segundo clic en menos de 60 s no manda otra notificación; un QR vigente por el mismo
+  monto se reutiliza.
+- **Sin sesión** se ignoran `folio` y `notaInterna` (el folio lo asigna el servidor: usar el de
+  la respuesta) y `clienteNombre`, `clienteTelefono` y `clienteCorreo` son los que se mandaron.
+
+### pey y tareas internas
+
+| Método y ruta | Auth | Descripción |
+|---|---|---|
+| `POST /api/webhooks/pey` | F | 200 `{result: applied\|review\|duplicate\|unmatched\|ignored\|error}`; 401 firma inválida; 503 sin secreto; 500 error transitorio (pey reintenta) |
+| `POST /api/internal/reconcile` | T | 200 `{applied, review, unmatched, duplicate, expired, errors, list_ok, skipped_lock}` |
+
+## 4. Pendiente en el front (para Leonardo)
+
+Lista escrita el 30-nov-2026 sobre el front de ese momento; confirmar cuáles siguen abiertas.
+Además, por la revisión de backend: no existe `customer_first_name` en la tienda; mostrar el
+503 con `push_may_have_been_sent` como "revisa tu celular antes de reenviar" (no como fallo
+limpio); respetar `retry_after_seconds` en los 429; "Reenviar" en `/api/sales/:id/payments`
+necesita `force_new: true`; y en el checkout heredado usar el folio que devuelve el servidor.
+
+1. **Login real.** El panel (`pages/equipo/EquipoApp.tsx`) valida `miguel / 1234` en el
+   navegador. Ahora el servidor exige sesión en todo lo administrativo, así que hay que
+   llamar a `POST /api/auth/login` con `{username, password}`, usar `GET /api/auth/me` al
+   abrir y `POST /api/auth/logout` al salir. Además `api/client.ts` redirige a `/login`
+   (no existe) ante cualquier 401.
+2. Quitar los **éxitos simulados** de `api/payments.ts` (push "enviado" y QR falso cuando
+   la API falla) y el botón "Simular que el cliente autorizó".
+3. `api/orders.ts` traga los errores y deja el pedido solo en el navegador: mostrar el error.
+4. `VendedorExpress` pide el QR **antes** de registrar la venta (ahora 404) y dibuja un QR
+   propio con una URL. Primero registrar la venta y dibujar `qrString`.
+5. Mandar `productoId`; para ramos personalizados mandar `extras` (o usar `POST /api/shop/orders`
+   con `custom`). Hoy los extras y el pliego combinado ($35) no se cobran.
+6. Precios de ramos personalizados: el servidor usa la tarifa por rosa de la base (12 rosas =
+   $348.00); `lib/atelier.ts` muestra $850.
+7. La tienda ofrece "Anticipo 50%": hoy el servidor lo rechaza (decisión del diseño).
+8. Pantalla de cobro, alerta con sonido, clientes y saldos, historial y CSV: usar las rutas
+   `/api/sales`, `/api/alerts` y `/api/customers/*`.
+9. `frontend/node_modules` instalado en otra plataforma no arranca Vite en Mac: reinstalar.
+
+## 5. Despliegue
+
+- Imagen: `docker build -t rosas-eternas Backend/`. **No se ha probado con Docker.** Si hay una
+  carpeta `frontend/` dentro del contexto se compila; si no, la imagen solo sirve la API.
+- Variables obligatorias: `FLASK_ENV=production` (ya en la imagen), `DATABASE_URL`,
+  `SECRET_KEY` (32+), `APP_ORIGIN`, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `INTERNAL_TOKEN`,
+  `R2_*`, `SCHEDULER_ENABLED=1`.
+- `PEY_MAX_AMOUNT` vale `0.01` si no se define. En producción, tras las pruebas reales,
+  poner `0` para quitar el tope.
+- Antes del primer arranque (pre-deploy): `flask --app app db upgrade` y cargar
+  `DataBase/seed.sql`.
+- Usuario: `ADMIN_USERNAME` y `ADMIN_PASSWORD` (solo la primera vez) o
+  `DataBase/crear_usuario.py`.
+- Webhook en el portal de pey: `https://<servicio>/api/webhooks/pey` (una API key por ambiente).
+- 1 solo worker de gunicorn (límites en memoria y conciliación dentro del proceso).
+
+## 6. Pruebas reales con $0.01 (las hace una persona)
+
+Con `PEY_MAX_AMOUNT=0.01`, un servicio público con HTTPS y el webhook dado de alta.
+La cuenta de pruebas de pey es de un tercero y **no devuelve** el dinero.
+
+1. `flask pey-check` debe responder 200.
+2. Venta express de `0.01` con `charge.method: qr`; pagar; verificar que la venta pasa a
+   pagada y llega la alerta. Revisar en la base `webhookeventos.payload` (forma real del aviso).
+3. Venta express de `0.02` con anticipo `0.01` y luego el saldo con `method: push`.
+4. Pagar dos veces el mismo QR: la venta debe quedar en `revisar` sin sumar de más.
+5. QR imprimible: producto con precio final `0.01`, `POST /api/printable-qrs`, pagarlo dos
+   veces; deben salir dos ventas. Avisar el resultado al equipo antes de imprimir.
+6. Con el webhook desactivado, pagar y correr `flask reconcile`: la venta debe quedar pagada.

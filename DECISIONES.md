@@ -173,3 +173,89 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
 - **Decisión.** Se formaliza el modelo ER v2 en `docs/ER_MODELO_DATOS.md` extendiendo las tablas `products`, `sales`, `sale_items` y `customers` para albergar todos estos campos sin romper la precisión financiera (`Decimal`, `NUMERIC(12,2)`), la idempotencia de Pey ni las 76 pruebas de David.
 - **Estado.** Aprobado en la rama `Dev-Leonardo`. Se procederá a actualizar los modelos SQLAlchemy y generar la migración correspondiente.
 
+
+---
+
+## 30 nov 2026: backend sobre la v2.3 y la documentación de pey
+
+Las decisiones marcadas **pendiente** toman el valor por defecto del diseño, viven en un
+solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md](docs/API.md).
+
+### D15. El modelo de datos manda desde `DataBase/` (v2.3)
+- **Contexto.** Los modelos mezclaban nombres v2.2 con alias v1, los servicios usaban nombres inexistentes y la migración seguía en el borrador v1 en inglés.
+- **Decisión.** Modelos reescritos sin alias, espejo de `DataBase/schema_v2.2.sql`. La migración inicial `0001_v2_3` ejecuta una **copia literal** de ese SQL (CHECK, identities, triggers, índices y vistas) y reemplaza al borrador, que nunca se aplicó en Render. Una prueba compara ambos esquemas y que los modelos no difieran.
+- **Cambios de BD.** BE-001 y BE-002 (aplicados por el agente de BD). Estado en `DataBase/solicitudes/`.
+- **Cómo cambiar el esquema.** Nueva solicitud y nueva migración `0002_...`; no editar la 0001 una vez desplegada.
+
+### D16. pey según su documentación (reemplaza los supuestos ⚠ de D6, D9 y 4.11)
+- `amount` es número JSON exacto desde Decimal; `expiration` en **segundos** (0 o >= 360); `numRef` string `^[0-9]{1,7}$`; `phoneNumber`; la respuesta del QR es `id` y `qrString`; la del push, `transactionId` y `codiId`.
+- El webhook trae los campos en la raíz (sin `data`), con `codiQrId`, `metadata.externalMetadata` (todo string) y `datePaid` en segundos Unix. El push llega como `codi.pn.payment_received`.
+- pey no devuelve el vencimiento: se calcula al crear el cobro.
+- El `transactionId` del push se guarda en `pagos.codiqrid` desde que se crea.
+- Lo no documentado queda marcado en `app/integrations/pey_client.py`.
+
+### D17. Reintentos: nunca se repite a ciegas un POST
+- **Contexto.** Notion pide reintentar el 503; la documentación advierte que no hay idempotencia al crear.
+- **Decisión.** Los `GET` reintentan 429, 5xx, timeout y red (0.5 s y 1 s). Los `POST` **solo** con 429. Un 503, timeout o corte en un POST devuelve 503 al front, se deshace todo y la persona decide reintentar.
+- **Consecuencia.** Si pey sí creó el cobro y la respuesta se perdió, su pago llega como "pago sin pedido" (venta nueva) o se identifica por `metadata`; el dinero no se pierde de vista.
+
+### D18. Identificar un pago (actualiza D6)
+- `codiQrId` o `transactionId` del push, luego `metadata.paymentId` (con `saleId` y folio), luego `numRef` + monto único, luego QR imprimible.
+- Las coincidencias que **no** usan el id de pey exigen que el pago no sea anterior al cobro (tolerancia 10 min): la conciliación recorre todo el historial de la API key y los ids se repiten si se recrea una base.
+
+### D19. Estados y revisión con la v2.3 (actualiza 3.1 a 3.3)
+- `pagos.estado`: Pendiente, Pagado, Vencido, Cancelado (un cobro reemplazado queda Cancelado). `pedidos.estadopago` incluye `revisar`.
+- No cuentan hasta aceptarlos: MontoDistinto, QRPagadoDosVeces, PagoDeMas, PagoTrasCancelar. Cuentan salvo rechazo: SinStock, QRInactivo.
+- QR pagado dos veces: fila nueva con `codiqrid` nulo y el id en `referenciapago` (la unicidad de `codiqrid` se mantiene).
+- "Vencida" (`status=expired`) se deriva; no se guarda en `pedidos`.
+- Los canales son `TiendaWeb`, `PuntoVenta` y `Express`; la venta por QR impreso es `PuntoVenta` y se reconoce por el pago (`channel=printed_qr` en el filtro).
+
+### D20. Dinero: total, envío, extras y anticipos — **pendiente (José y Miguel)**
+- `total = subtotal + costoextras + iva + costoenvio`.
+- Redondeo por renglón (D5). Extras y tarifa por rosa son sin IVA y se les suma 16%.
+- Envío: se cobra el valor de `configuracionnegocio.CostoEnvioCDMX` como precio final, **sin desglosar IVA** (`app/services/settings.py`). Antes había $99 fijos en el código y $120 en front y base.
+- La v2.3 no guarda el monto del anticipo si la venta se crea sin cobro.
+- El precio se guarda sin IVA; capturar el precio final puede mover $0.01.
+- El cargo por pliego combinado ($35) del front no está en la base y no se cobra.
+
+### D21. Valores por defecto de reglas sin confirmar
+| Regla | Por defecto | Dónde |
+|---|---|---|
+| Stock al cancelar (Miguel) | se regresa si no está entregada | `RESTOCK_ON_CANCEL` |
+| Anticipo en la tienda (D11) | solo pago completo | `SHOP_ALLOW_DEPOSIT=0` |
+| Pago manual (opcional) | permitido, con sesión | `ALLOW_MANUAL_PAYMENTS` |
+| Columnas del CSV (José) | por pago, desde `vw_contabilidad_pagos` | `app/services/csv_export.py` |
+| Vigencia del QR | 15 min | `QR_DEFAULT_EXPIRATION_MIN` |
+| Tope de pruebas | $0.01 si no se define | `PEY_MAX_AMOUNT` |
+
+### D22. Seguridad del contrato heredado del front
+- **Contexto.** `/api/pedidos`, `/api/products` y `/api/catalogos` no pedían sesión, el total lo mandaba el navegador, "liquidar" marcaba pagado sin crear un pago, había respuestas de cobro simuladas y las subidas fallidas guardaban cualquier archivo en disco.
+- **Decisión.** Todo lo administrativo exige sesión; los montos salen del servidor; "liquidar" crea un pago manual; sin respuestas simuladas; las imágenes solo van a R2 con `storage.py`.
+- **Consecuencia.** El panel del front necesita el login real (docs/API.md, sección 4).
+- Público con límite: crear pedido, pedir push (solo al teléfono del pedido, máximo 3 cada 10 min en la tienda) y consultar estado por folio (sin datos personales).
+
+### D23. Webhook y datos del pagador
+- Se verifica sobre los bytes crudos. Sin `PEY_WEBHOOK_SECRET` responde 503 para que pey reintente.
+- El cuerpo se guarda con la **CLABE enmascarada** (difiere de "cuerpo completo" del diccionario).
+- Los logs guardan plantilla de ruta, estado y duración; nunca llave, cabeceras, teléfonos ni cuerpos.
+
+### D24. Conciliación y arranque
+- APScheduler solo lo arranca `wsgi.py` con `SCHEDULER_ENABLED=1`; también `flask reconcile` y `POST /api/internal/reconcile`.
+- Antes de vencer un cobro se consulta ese QR o push; si pey no responde, no se vence.
+- La imagen compila el front solo si existe `frontend/` en el contexto — **pendiente (José)**.
+
+### D25. Cotización sin crear la venta — **pendiente (visto bueno por ser endpoint nuevo)**
+- **Contexto.** El front necesita mostrar envío, IVA y total antes de confirmar y no debe calcular precios.
+- **Decisión.** `POST /api/shop/quote` (solo lectura, 60/min sin sesión) reusa `services.sales.quote`. No crea nada ni valida stock; con sesión admite renglones express.
+
+### D26. Correcciones de la revisión de backend (30 nov 2026) — endpoints: **pendiente de visto bueno**
+- **Datos de clientes.** Las rutas públicas no devuelven nada guardado de un cliente. Se quita `customer_first_name`; sin sesión se ignoran `folio` y `notaInterna`. Un pedido web sin pagos no entra en la ficha del cliente. (El pedido sigue ligado al cliente por teléfono: `sujetos.telefono` es único.)
+- **Notificaciones (cambia D7 y D17).** Cada intento se anota antes de llamar a pey, en su propia transacción (`webhookeventos`, `tipoevento='intento.push'`, huella del teléfono; sin cambio de esquema). Máximo 3 por teléfono cada 10 min, contando fallidos y con candado consultivo; tras uno sin respuesta se espera 60 s. La venta y el cobro siguen deshaciéndose si pey falla. **Avisar a Ernesto** de este uso de la tabla.
+- **Doble cobro.** Se reutiliza el cobro pendiente igual (`force_new` para otro); un segundo envío idéntico de venta con push en 60 s no crea otra; si se pagan un cobro y su sustituto, el segundo va a revisión. Los cobros sustituidos se anotan en `pagos.nota` ("Sustituye a los cobros #n."): no editar esa línea.
+- **Estado por folio.** `APROBADO` solo con el saldo pagado.
+- **Conciliación.** No vence un cobro si pey lista un pago que no se puede leer.
+- **Sesión.** El bloqueo por cuenta no aplica a equipos donde ya se inició sesión. Sin `FLASK_ENV` se asume producción.
+
+### D27. Ajustes de la segunda revisión (30 nov 2026)
+- El doble envío compara la huella (sha256) de la petición completa y el canal, guardada en el intento de push. Sin cambios de BD.
+- `recompute_order` cancela localmente los cobros pendientes que ya no caben en el saldo o cuyo sustituido ya se pagó.

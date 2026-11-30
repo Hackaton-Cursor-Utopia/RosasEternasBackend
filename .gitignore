@@ -1,7 +1,83 @@
+# =========================================================
+# Rosas Eternas - Backend (Flask / Python)
+# =========================================================
+
+# --- Secretos y credenciales ---
 .env
-.venv/
+.env.*
+!.env.example
+!.env.*.example
+credentials/
+credentials.txt
+credentials.json
+credentials.csv
+*.pem
+*.key
+*.p12
+*.pfx
+# Claves que se reciban del equipo: van solo en .env o en un gestor de
+# contraseñas, pero por si alguien las guarda en un archivo aquí.
+*.env
+[Cc]laves*
+[Ll]laves*
+[Ss]ecretos*
+*.kdbx
+
+# --- Python ---
 __pycache__/
-node_modules/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
 dist/
-*.pyc
+
+# --- Entornos virtuales ---
+.venv/
+venv/
+env/
+
+# --- Pruebas, cobertura y análisis ---
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+
+# --- Flask y ejecución local ---
+instance/
+.webassets-cache
+*.pid
+
+# --- Base de datos: respaldos y datos locales ---
+backup_*.sql
+*.dump
+*.sql.gz
+*.sqlite
+*.sqlite3
+*.db
+
+# --- Node ---
+node_modules/
+
+# --- Logs y temporales ---
+logs/
+*.log
+tmp/
+*.tmp
+
+# --- Sistema operativo y editores ---
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.sw?
+
+# --- Claude Code (solo configuración personal) ---
+# .claude/agents y .claude/commands SÍ se versionan.
+.claude/settings.local.json
+CLAUDE.local.md
