@@ -27,6 +27,7 @@ from ..schemas.sales import (
     serialize_payment,
     visible_qr,
 )
+from ..services.idempotency import idempotent
 from ..security import is_authenticated, mask_phone
 from ..services import settings, shop
 from ..services.sales import deposit_preview, derived_status, get_order, quote_preview
@@ -106,7 +107,17 @@ def quote():
     result = quote_preview(items, ship=data.delivery_type == "delivery")
     allowed = admin or current_app.config["SHOP_ALLOW_DEPOSIT"]
     percent = settings.deposit_percent()
-    deposit = deposit_preview(Decimal(result["total"]), percent) if allowed else None
+    total = Decimal(result["total"])
+    deposit = deposit_preview(total, percent) if allowed else None
+    # Atajos del punto de venta (anticipo 30 % o 50 %; otro monto lo escribe Miguel).
+    options = (
+        [
+            {"percent": pct, "amount": to_str(deposit_preview(total, Decimal(pct)))}
+            for pct in (30, 50)
+        ]
+        if allowed
+        else []
+    )
     db.session.rollback()  # solo lectura
     return jsonify(
         {
@@ -114,12 +125,14 @@ def quote():
             "deposit_allowed": allowed,
             "deposit_percent": format(percent.normalize(), "f"),
             "deposit_amount": to_str(deposit),
+            "deposit_options": options,
         }
     )
 
 
 @bp.route("/api/shop/orders", methods=["POST"])
 @limiter.limit("5 per minute;20 per hour")
+@idempotent
 def create_order():
     data = parse_body(ShopOrderIn)
     shop.check_plan(data.payment_plan)
@@ -191,6 +204,7 @@ def order_status(token: str):
 
 @bp.route("/api/shop/orders/<token>/payments", methods=["POST"])
 @limiter.limit("5 per minute;20 per hour")
+@idempotent
 def retry(token: str):
     data = parse_body(ShopRetryIn)
     _, payment = shop.retry_payment(token, data.pay_method)

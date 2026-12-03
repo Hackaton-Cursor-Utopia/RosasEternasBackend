@@ -48,7 +48,7 @@ ADMIN_PASSWORD = "clave-de-prueba-123"
 LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 TABLES = (
-    "alertas, webhookeventos, pagos, envios, dedicatorias, detalleextras, detallepersonalizacion, "
+    "alertas, webhookeventos, idempotenciaclaves, pagos, envios, dedicatorias, detalleextras, detallepersonalizacion, "
     "detallepedido, pedidos, qrimprimibles, productoatributos, productos, catalogodescriptivo, "
     "catalogomaestro, configuracionnegocio, empleados, sucursales, usuarios, sujetos"
 )

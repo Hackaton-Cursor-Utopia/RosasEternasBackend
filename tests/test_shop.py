@@ -155,14 +155,89 @@ def test_limite_de_pedidos_429(client, make_product, fake_pey):
 
 
 def test_limite_de_notificaciones_por_telefono(app, client, make_product, fake_pey):
+    """Tienda pública: 1 push por teléfono cada 30 min (antes 3 cada 10)."""
     product_id = make_product(stock=50)
-    for qty in (1, 2, 3):  # pedidos distintos: no cuentan como doble envío
+    first = _order(client, product_id, pay_method="push", items=[{"product_id": product_id, "qty": 1}])
+    assert first.status_code == 201
+    limiter.reset()  # otro origen: el límite por teléfono sigue
+    response = _order(client, product_id, pay_method="push", items=[{"product_id": product_id, "qty": 2}])
+    body = response.get_json()
+    assert response.status_code == 429 and body["code"] == "RATE_LIMITED"
+    assert 0 < body["details"]["retry_after_seconds"] <= 1800
+    assert len(fake_pey.push_calls) == 1
+    assert _count(app, Pedido) == 1
+    # El QR sigue disponible para ese mismo teléfono.
+    assert _order(client, product_id, pay_method="qr", items=[{"product_id": product_id, "qty": 3}]).status_code == 201
+
+
+def test_push_de_la_tienda_se_libera_a_los_30_minutos(app, client, make_product, fake_pey):
+    from app.models import WebhookEvento
+
+    product_id = make_product(stock=50)
+    assert _order(client, product_id, pay_method="push").status_code == 201
+    with app.app_context():
+        db.session.execute(update(WebhookEvento).values(recibidoen=utcnow() - timedelta(minutes=31)))
+        db.session.commit()
+    items = [{"product_id": product_id, "qty": 2}]
+    assert _order(client, product_id, pay_method="push", items=items).status_code == 201
+    assert len(fake_pey.push_calls) == 2
+
+
+def test_tope_diario_de_push_por_telefono(app, client, make_product, fake_pey):
+    from app.models import WebhookEvento
+
+    product_id = make_product(stock=50)
+    for qty in (1, 2, 3):
         items = [{"product_id": product_id, "qty": qty}]
         assert _order(client, product_id, pay_method="push", items=items).status_code == 201
-    limiter.reset()  # otro origen: el límite por teléfono sigue
+        with app.app_context():  # cada uno ocurrió hace más de 30 min pero menos de 24 h
+            db.session.execute(update(WebhookEvento).values(recibidoen=utcnow() - timedelta(hours=2)))
+            db.session.commit()
+        limiter.reset()
     response = _order(client, product_id, pay_method="push", items=[{"product_id": product_id, "qty": 4}])
-    assert response.status_code == 429 and len(fake_pey.push_calls) == 3
-    assert _count(app, Pedido) == 3
+    assert response.status_code == 429 and "por día" in response.get_json()["error"]
+    assert response.get_json()["details"]["retry_after_seconds"] > 3600
+    assert len(fake_pey.push_calls) == 3
+
+
+def test_tope_diario_de_push_por_ip(app, client, make_product, fake_pey):
+    from app.models import WebhookEvento
+
+    product_id = make_product(stock=50)
+    app.config["SHOP_PUSH_PER_IP_DAILY"] = 2
+    for number in range(2):  # teléfonos distintos desde la misma conexión
+        body = {"items": [{"product_id": product_id, "qty": 1}],
+                "customer": {"name": "Ana", "phone": f"559876543{number}"}, "pay_method": "push"}
+        assert client.post(ORDERS, json=body).status_code == 201
+        limiter.reset()
+    body = {"items": [{"product_id": product_id, "qty": 1}],
+            "customer": {"name": "Ana", "phone": "5598765439"}, "pay_method": "push"}
+    response = client.post(ORDERS, json=body)
+    assert response.status_code == 429 and "conexión" in response.get_json()["error"]
+    assert len(fake_pey.push_calls) == 2
+    with app.app_context():  # nunca se guarda la IP en claro
+        payloads = [str(p) for p in db.session.scalars(select(WebhookEvento.payload))]
+        assert not any("127.0.0.1" in p for p in payloads)
+
+
+def test_shop_allow_push_apagado(app, client, make_product, fake_pey):
+    product_id = make_product()
+    app.config["SHOP_ALLOW_PUSH"] = False
+    response = _order(client, product_id, pay_method="push")
+    assert response.status_code == 409 and response.get_json()["details"]["fields"] == {"pay_method": "qr"}
+    assert fake_pey.push_calls == [] and _count(app, Pedido) == 0
+    assert _order(client, product_id, pay_method="qr").status_code == 201
+
+
+def test_el_panel_conserva_su_limite_de_push(app, admin, make_product, fake_pey):
+    """Con sesión rige el límite de siempre: 3 cada 10 minutos por teléfono."""
+    product_id = make_product(stock=50)
+    codes = []
+    for qty in (1, 2, 3, 4):
+        body = {"items": [{"product_id": product_id, "qty": qty}],
+                "customer": CUSTOMER, "charge": {"method": "push"}}
+        codes.append(admin.post("/api/sales", json=body).status_code)
+    assert codes == [201, 201, 201, 429] and len(fake_pey.push_calls) == 3
 
 
 def test_ramo_personalizado_con_extras_envio_y_dedicatoria(admin, client, fake_pey):

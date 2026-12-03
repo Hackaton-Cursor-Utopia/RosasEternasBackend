@@ -95,6 +95,26 @@ def like_pattern(text: str) -> str:
     return f"%{escaped}%"
 
 
+def phone_digits(q: str | None) -> str | None:
+    """Dígitos si lo escrito parece un teléfono ("55 1234", "+52 55-1234"); si no, None."""
+    if not q or not re.fullmatch(r"[0-9\s()+\-]+", q):
+        return None
+    digits = re.sub(r"\D", "", q)
+    if len(digits) >= 12 and digits.startswith("52"):
+        digits = digits[2:]
+    return digits if len(digits) >= 3 else None
+
+
+def name_or_phone(q: str, name_column, phone_column):
+    """Búsqueda por nombre o por teléfono (aunque se escriba con espacios o guiones)."""
+    pattern = like_pattern(q)
+    conditions = [name_column.ilike(pattern, escape="\\"), phone_column.like(pattern, escape="\\")]
+    digits = phone_digits(q)
+    if digits:
+        conditions.append(phone_column.like(like_pattern(digits), escape="\\"))
+    return or_(*conditions)
+
+
 def customers_query(*, q: str | None = None, phone: str | None = None):
     """Personas que son clientes: no el genérico ni usuarios sin compras."""
     has_orders = exists().where(Pedido.ridsujeto == Sujeto.ridsujeto)
@@ -104,12 +124,16 @@ def customers_query(*, q: str | None = None, phone: str | None = None):
     if rid is not None:
         query = query.where(Sujeto.ridsujeto != rid)
     if q:
-        pattern = like_pattern(q)
-        query = query.where(
-            or_(Sujeto.nombrecompleto.ilike(pattern, escape="\\"), Sujeto.telefono.like(pattern, escape="\\"))
-        )
+        query = query.where(name_or_phone(q, Sujeto.nombrecompleto, Sujeto.telefono))
     if phone:
-        query = query.where(Sujeto.telefono == phone)
+        # Autocompletar: con 10 dígitos es exacto; con menos, empieza con lo escrito.
+        digits = phone_digits(phone) or re.sub(r"\D", "", phone)
+        if len(digits) == 12 and digits.startswith("52"):
+            digits = digits[2:]
+        if digits:
+            query = query.where(
+                Sujeto.telefono == digits if len(digits) >= 10 else Sujeto.telefono.like(digits + "%")
+            )
     return query
 
 
@@ -119,10 +143,7 @@ def balances(status: str, q: str | None = None) -> dict:
     query = select(view)
     query = query.where(view.c.estado == ("Con saldo" if status == "pending" else "Liquidado"))
     if q:
-        pattern = like_pattern(q)
-        query = query.where(
-            or_(view.c.nombrecompleto.ilike(pattern, escape="\\"), view.c.telefono.like(pattern, escape="\\"))
-        )
+        query = query.where(name_or_phone(q, view.c.nombrecompleto, view.c.telefono))
     order = view.c.saldo.desc() if status == "pending" else view.c.fechaliquidacion.desc().nulls_last()
     rows = db.session.execute(query.order_by(order, view.c.ridsujeto)).mappings().all()
 

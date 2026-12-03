@@ -1,14 +1,14 @@
 """calc_totals, split_deposit, tax_portion, tariff_for (D5, 4.6). PURO: sin BD ni Flask.
 
-Regla de redondeo (D5, pendiente de que José la confirme): por renglón, sobre
+Regla de redondeo (D5, definitiva desde el 3 dic 2026): por renglón, sobre
 el precio unitario final, con Decimal y ROUND_HALF_UP.
     unit_gross = quantize2(unit_net * (1 + tax_rate))
     line_subtotal = quantize2(unit_net * qty)
     line_total = quantize2(unit_gross * qty)
     line_tax = line_total - line_subtotal
 
-ROUNDING es la única constante que cambiaría si José decide "por venta" en
-vez de "por renglón".
+Los precios del catálogo de Miguel incluyen IVA: `preciosiniva = precio / 1.16` y
+el cobro vuelve a dar exactamente ese precio (12 rosas = $348).
 """
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ from typing import Sequence
 
 from ..money import quantize2
 
-ROUNDING = "line"  # "line" (recomendado, D5) | "sale" (pendiente de José)
+ROUNDING = "line"  # definitivo: por renglón (José, 3 dic 2026)
 
-# Tasa por defecto de la venta express y de la personalización (pendiente de José).
+# Tasa por defecto de la venta express y de la personalización.
 DEFAULT_TAX_RATE = Decimal("0.16")
 
 
@@ -76,8 +76,7 @@ def net_price(unit_gross: Decimal, tax_rate: Decimal) -> Decimal:
 def _calc_line(item: LineIn) -> LineOut:
     if ROUNDING != "line":
         raise NotImplementedError(
-            "Redondeo 'por venta' pendiente de que José lo confirme (D5). "
-            "Solo 'line' está implementado."
+            "Solo el redondeo 'por renglón' (D5) está implementado y es el definitivo."
         )
 
     if item.unit_net is not None:

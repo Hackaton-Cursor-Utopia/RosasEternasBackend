@@ -134,6 +134,8 @@ class SaleCreateIn(_In):
     channel: Literal["pos", "express"] | None = None
     contact_origin: Literal["WhatsApp", "Facebook", "Presencial", "Web"] | None = None
     delivery: DeliveryIn | None = None
+    # Venta de vitrina que se entrega al momento: al liquidarse pasa a "Listo" sola.
+    immediate_delivery: bool = False
 
     @model_validator(mode="after")
     def _anticipo_necesita_cliente_y_monto(self):
@@ -287,6 +289,7 @@ def _base_sale(order, payments) -> dict:
         "channel": CHANNEL_CODES[order.canal],
         "status": derived_status(order, payments),
         "order_status": order.estadopedido,
+        "immediate_delivery": order.entregainmediata,
         "payment_status": order.estadopago,
         "needs_review": order.estadopago == "revisar",
         "payment_plan": "deposit" if order.modalidadpago == "Anticipo" else "full",
@@ -307,6 +310,9 @@ def serialize_sale_summary(order) -> dict:
     data["items_summary"] = ", ".join(
         d.nombreproducto + (f" x{d.cantidad}" if d.cantidad > 1 else "") for d in order.detalles
     )
+    data["items"] = [
+        {"name": d.nombreproducto, "qty": d.cantidad, "line_total": to_str(d.total)} for d in order.detalles
+    ]
     data["last_payment_at"] = iso_z(max(paid_dates)) if paid_dates else None
     return data
 
@@ -359,6 +365,8 @@ def serialize_printable_qr(qr) -> dict:
         "id": qr.ridqrimprimible,
         "product_id": qr.ridproducto,
         "product_name": qr.producto.nombreramo,
+        "product_sku": qr.producto.sku,
+        "product_image_url": qr.producto.imageurl,
         "amount": to_str(qr.monto),
         "num_ref": str(qr.numref),
         "codi_qr_id": qr.codiqrid,

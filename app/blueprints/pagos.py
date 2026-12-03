@@ -15,6 +15,7 @@ from ..extensions import limiter
 from ..http import parse_body
 from ..money import positive_money, to_number
 from ..schemas.legacy import LegacyPushIn, LegacyQrIn
+from ..services.idempotency import idempotent
 from ..security import is_authenticated, login_required, mask_phone
 from ..services import customers
 from ..services.charges import charge_and_commit
@@ -32,6 +33,7 @@ QR_REUSE_MARGIN = timedelta(minutes=2)
 
 @bp.route("/api/pagos/solicitar-codi", methods=["POST"])
 @limiter.limit("5 per minute;30 per hour", exempt_when=is_authenticated)
+@idempotent
 def solicitar_codi():
     """Notificación push de CoDi al celular del cliente del pedido."""
     data = parse_body(LegacyPushIn)
@@ -74,6 +76,7 @@ def solicitar_codi():
 
 @bp.route("/api/pagos/solicitar-qr", methods=["POST"])
 @login_required
+@idempotent
 def solicitar_qr():
     """QR CoDi para un pedido ya registrado (cobro en mostrador)."""
     data = parse_body(LegacyQrIn)

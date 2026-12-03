@@ -486,6 +486,7 @@ def _create_sale(data, *, channel, origin, overwrite_customer, folio) -> CreateS
         saldo=calculated.total,
         estadopago="pending",
         notainterna=notes,
+        entregainmediata=bool(data.immediate_delivery) and channel != "TiendaWeb",
     )
     order.cliente = customer
     db.session.add(order)
@@ -647,10 +648,7 @@ class SaleFilters:
             pattern = customers.like_pattern(self.q)
             by_customer = exists().where(
                 Sujeto.ridsujeto == Pedido.ridsujeto,
-                or_(
-                    Sujeto.nombrecompleto.ilike(pattern, escape="\\"),
-                    Sujeto.telefono.like(pattern, escape="\\"),
-                ),
+                customers.name_or_phone(self.q, Sujeto.nombrecompleto, Sujeto.telefono),
             )
             conditions.append(or_(Pedido.folio.ilike(pattern, escape="\\"), by_customer))
         return conditions

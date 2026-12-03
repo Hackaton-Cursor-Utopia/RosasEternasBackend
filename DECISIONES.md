@@ -32,9 +32,9 @@
 
 ### D5. Cálculo de IVA y regla de redondeo — 21 nov 2026
 - **Contexto.** Decimal y `NUMERIC(12,2)`, IVA 16% por renglón, precios siempre recalculados en el servidor.
-- **Decisión recomendada.** Redondeo **por renglón sobre el precio unitario final** (`unit_gross` redondeado, `line_total = unit_gross × qty`), vive solo en `app/services/pricing.py` como función pura. Decisión final de redondeo (por renglón vs. por venta) la toma José.
+- **Decisión.** Redondeo **por renglón sobre el precio unitario final** (`unit_gross` redondeado, `line_total = unit_gross × qty`), vive solo en `app/services/pricing.py` como función pura. **Confirmado por José el 3 dic 2026** (ver D24).
 - **Porqué.** El total cobrado siempre coincide con el precio que ve el cliente en el catálogo; evita confusión con "3 × $350".
-- **Estado.** **Propuesta - pendiente de visto bueno de Ernesto y Leonardo** (y de José para la constante de redondeo).
+- **Estado.** Definitiva (José, 3 dic 2026).
 
 ### D6. Cómo se identifica el cobro en el webhook — 21 nov 2026
 - **Contexto.** `numRef` es el id de la venta y se repite entre anticipo y saldo; no basta por sí solo.
@@ -110,7 +110,7 @@ Desviaciones e implementaciones de bajo nivel surgidas al construir el esqueleto
 ### `pricing.py`: redondeo "por renglón" fijado en la constante `ROUNDING` — 22 nov 2026
 - **Contexto.** D5 recomienda redondear por renglón sobre el precio unitario final, pero la decisión final de José (por renglón vs. por venta) sigue abierta.
 - **Decisión.** Se implementó únicamente la opción "por renglón" (`ROUNDING = "line"` en `app/services/pricing.py`). Si `ROUNDING` cambia a otro valor, `_calc_line` lanza `NotImplementedError` explícito en vez de calcular algo incorrecto.
-- **Estado.** **Propuesta - pendiente de confirmación de José.** Si José elige "por venta", solo cambia la constante y la función `_calc_line`; las pruebas de `test_pricing.py` que dependen del redondeo por renglón (`test_iva_por_renglon_350`, `test_express_precio_final`) se actualizan en ese momento.
+- **Estado.** Definitiva (José, 3 dic 2026): `ROUNDING = "line"` no se cambia.
 
 ### Migración BORRADOR aplicada solo en Postgres local (Docker), nunca en Render — 22 nov 2026
 - **Contexto.** El paso 1.3 pide generar la migración baseline del ER v1 sin aplicarla a staging ni producción.
@@ -210,20 +210,21 @@ solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md]
 - "Vencida" (`status=expired`) se deriva; no se guarda en `pedidos`.
 - Los canales son `TiendaWeb`, `PuntoVenta` y `Express`; la venta por QR impreso es `PuntoVenta` y se reconoce por el pago (`channel=printed_qr` en el filtro).
 
-### D20. Dinero: total, envío, extras y anticipos — **pendiente (José y Miguel)**
+### D20. Dinero: total, envío, extras y anticipos
 - `total = subtotal + costoextras + iva + costoenvio`.
-- Redondeo por renglón (D5). Extras y tarifa por rosa son sin IVA y se les suma 16%.
+- Redondeo por renglón (D5, definitivo). Los precios del catálogo de Miguel incluyen IVA (D24). Extras y tarifa por rosa son sin IVA y se les suma 16%.
 - Envío: se cobra el valor de `configuracionnegocio.CostoEnvioCDMX` como precio final, **sin desglosar IVA** (`app/services/settings.py`). Antes había $99 fijos en el código y $120 en front y base.
 - La v2.3 no guarda el monto del anticipo si la venta se crea sin cobro.
 - El precio se guarda sin IVA; capturar el precio final puede mover $0.01.
 - El cargo por pliego combinado ($35) del front no está en la base y no se cobra.
 
-### D21. Valores por defecto de reglas sin confirmar
+### D21. Valores por defecto de las reglas de negocio
 | Regla | Por defecto | Dónde |
 |---|---|---|
-| Stock al cancelar (Miguel) | se regresa si no está entregada | `RESTOCK_ON_CANCEL` |
+| Stock al cancelar | se regresa si no está entregada (definitivo, 3 dic) | `RESTOCK_ON_CANCEL` |
 | Anticipo en la tienda (D11) | solo pago completo | `SHOP_ALLOW_DEPOSIT=0` |
-| Pago manual (opcional) | permitido, con sesión | `ALLOW_MANUAL_PAYMENTS` |
+| Pago manual | permitido, con sesión (definitivo, 3 dic) | `ALLOW_MANUAL_PAYMENTS` |
+| Push desde la tienda | permitido, con límites (D25) | `SHOP_ALLOW_PUSH` |
 | Columnas del CSV (José) | por pago, desde `vw_contabilidad_pagos` | `app/services/csv_export.py` |
 | Vigencia del QR | 15 min | `QR_DEFAULT_EXPIRATION_MIN` |
 | Tope de pruebas | $0.01 si no se define | `PEY_MAX_AMOUNT` |
@@ -232,7 +233,7 @@ solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md]
 - **Contexto.** `/api/pedidos`, `/api/products` y `/api/catalogos` no pedían sesión, el total lo mandaba el navegador, "liquidar" marcaba pagado sin crear un pago, había respuestas de cobro simuladas y las subidas fallidas guardaban cualquier archivo en disco.
 - **Decisión.** Todo lo administrativo exige sesión; los montos salen del servidor; "liquidar" crea un pago manual; sin respuestas simuladas; las imágenes solo van a R2 con `storage.py`.
 - **Consecuencia.** El panel del front necesita el login real (docs/API.md, sección 4).
-- Público con límite: crear pedido, pedir push (solo al teléfono del pedido, máximo 3 cada 10 min en la tienda) y consultar estado por folio (sin datos personales).
+- Público con límite: crear pedido, pedir push (solo al teléfono del pedido, la tienda tiene límites más estrictos, ver D25) y consultar estado por folio (sin datos personales).
 
 ### D23. Webhook y datos del pagador
 - Se verifica sobre los bytes crudos. Sin `PEY_WEBHOOK_SECRET` responde 503 para que pey reintente.
@@ -259,3 +260,34 @@ solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md]
 ### D27. Ajustes de la segunda revisión (30 nov 2026)
 - El doble envío compara la huella (sha256) de la petición completa y el canal, guardada en el intento de push. Sin cambios de BD.
 - `recompute_order` cancela localmente los cobros pendientes que ya no caben en el saldo o cuyo sustituido ya se pagó.
+
+
+---
+
+## 3 dic 2026: decisiones de José y correcciones de riesgos
+
+### D24. Precios con IVA, redondeo por renglón, stock al cancelar y pago manual (definitivas)
+- **Contexto.** Cuatro puntos marcados "pendiente" (D5, D20, D21) esperaban a José.
+- **Decisión (José, 3 dic 2026).**
+  - Los precios del catálogo de Miguel (Excel) **incluyen IVA**; los seeds guardan `preciosiniva = precio / 1.16`. 12 rosas = $348.
+  - IVA redondeado **por renglón** (`ROUNDING = "line"`).
+  - Regresar stock al cancelar (`RESTOCK_ON_CANCEL=1`) y permitir pago manual (`ALLOW_MANUAL_PAYMENTS=1`).
+- **Porqué.** Es lo que Miguel cobra y lo que ve el cliente; el total siempre coincide con el catálogo.
+- **Verificación.** `tests/test_precios_excel.py`: cada arreglo del seed (por ejemplo $348, $383, $464, $696) y un ramo personalizado de 12 rosas se cobran exactamente a su precio con 1 y 3 piezas.
+- **Estado.** Cerrada. Sin cambio de BD ni de contrato.
+
+### D26. Idempotencia con la cabecera `Idempotency-Key`
+- **Contexto.** Solo la notificación push estaba protegida contra el doble envío; con QR o pago manual, dos POST idénticos creaban dos ventas o dos pagos.
+- **Decisión.** El front genera un UUID por intento y lo manda en `POST /api/sales`, `/api/sales/:id/payments`, `/api/pedidos` y `/liquidar`, `/api/pagos/solicitar-codi|qr`, `/api/printable-qrs`, `/api/shop/orders` y `/api/shop/orders/:token/payments`. Misma clave y mismo cuerpo (y ruta y actor): misma respuesta y mismo status, sin crear nada (`Idempotent-Replayed: true`). Misma clave y otra petición: 422 `IDEMPOTENCY_KEY_REUSED`. Sin cabecera: igual que antes.
+- **Cómo.** Tabla `idempotenciaclaves` (BE-003, migración 0002). La petición toma un candado consultivo por clave en una transacción propia durante toda la vista, así dos envíos simultáneos se serializan y el segundo recibe la respuesta guardada. Solo se guardan respuestas 2xx (un error no se guarda y la clave se puede reintentar); se borran a las 24 h. `app/services/idempotency.py`.
+- **Límite conocido.** Si el servidor cae justo entre confirmar la venta y guardar la respuesta, el reintento con la misma clave crearía otra venta (ventana de milisegundos).
+- **Porqué.** Es el mecanismo estándar y no depende de que el front deshabilite el botón.
+
+### D27. La venta de vitrina pasa a "Listo" en el servidor
+- **Decisión.** `POST /api/sales` acepta `immediate_delivery: true` (por omisión `false`; la tienda pública lo ignora). Se guarda en `pedidos.entregainmediata` (BE-004, migración 0003). Cuando la venta se liquida (webhook, conciliación, pago manual o aceptar un pago en revisión), `recompute_order` pasa `Pendiente` a `Listo`. Con anticipo, ocurre al liquidar el saldo. Una venta cancelada o ya avanzada no cambia.
+- **Porqué.** Antes dependía de que la pantalla de cobro siguiera abierta.
+
+### D25. Notificación push desde la tienda pública: límites más estrictos
+- **Contexto.** Cualquiera podía mandar hasta 3 push cada 10 min a un teléfono ajeno.
+- **Decisión.** Sin sesión (tienda, checkout y "solicitar-codi" sin login): como máximo **1 push por teléfono cada 30 min**, tope diario **3 por teléfono** y **10 por IP** (`SHOP_PUSH_PER_PHONE_DAILY`, `SHOP_PUSH_PER_IP_DAILY`), y `SHOP_ALLOW_PUSH` (por omisión 1) para apagarla: con 0 el pago con push responde 409 `CONFLICT` (`details.fields.pay_method = "qr"`). Los 429 traen `details.retry_after_seconds`. Con sesión de Miguel se conserva el límite anterior (3 cada 10 min por teléfono). De la IP solo se guarda una huella en `webhookeventos.payload`, nunca la IP.
+- **Porqué.** Mantiene la función y limita el abuso contra un número ajeno.

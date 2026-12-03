@@ -4,6 +4,7 @@ from .alert import Alerta
 from .catalogo import CatalogoDescriptivo, CatalogoMaestro
 from .configuracion import ConfiguracionNegocio
 from .customer import Sujeto
+from .idempotencia import ClaveIdempotencia
 from .payment import Pago
 from .printable_qr import QRImprimible
 from .product import Producto, ProductoAtributo
@@ -16,6 +17,7 @@ __all__ = [
     "Alerta",
     "CatalogoDescriptivo",
     "CatalogoMaestro",
+    "ClaveIdempotencia",
     "ConfiguracionNegocio",
     "Dedicatoria",
     "DetalleExtra",

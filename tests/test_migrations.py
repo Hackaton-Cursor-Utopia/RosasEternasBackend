@@ -28,7 +28,7 @@ EXPECTED_TABLES = {
     "sujetos", "usuarios", "sucursales", "empleados", "configuracionnegocio", "catalogomaestro",
     "catalogodescriptivo", "productos", "productoatributos", "qrimprimibles", "pedidos",
     "detallepedido", "detallepersonalizacion", "detalleextras", "dedicatorias", "envios", "pagos",
-    "webhookeventos", "alertas",
+    "webhookeventos", "alertas", "idempotenciaclaves",
 }
 EXPECTED_VIEWS = {"vw_saldos_clientes", "vw_contabilidad_pagos"}
 
@@ -137,8 +137,10 @@ def test_upgrade_downgrade_upgrade(temp_database):
 
 
 @pytest.mark.skipif(not SOURCE_SQL.exists(), reason="DataBase/ no está junto a Backend/")
-def test_migracion_igual_a_schema_v22(temp_database):
-    assert MIGRATION_SQL.read_bytes() == SOURCE_SQL.read_bytes()
+def test_migraciones_igual_a_schema_v22(temp_database):
+    # La 0001 es el esquema v2.3 (no se edita); la tabla de la v2.4 entra por la 0002.
+    assert MIGRATION_SQL.read_bytes() != b""
+    assert "idempotenciaclaves" in SOURCE_SQL.read_text(encoding="utf-8")
     migrated, direct = temp_database(), temp_database()
     app = _app_for(migrated)
     with app.app_context():

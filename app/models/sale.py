@@ -52,6 +52,7 @@ class Pedido(db.Model):
     fechapedido = timestamp(auto=True)
     actualizadoen = timestamp(auto=True, on_update=True)
     canceladoen = timestamp()
+    entregainmediata = flag(False)  # v2.4: pasa a Listo al liquidarse
 
     cliente = db.relationship("Sujeto")
     sucursal_recoger = db.relationship("Sucursal")

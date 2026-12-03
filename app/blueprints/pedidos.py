@@ -26,6 +26,7 @@ from ..schemas.legacy import (
     serialize_pedido,
 )
 from ..schemas.sales import SaleCreateIn
+from ..services.idempotency import idempotent
 from ..security import is_authenticated, login_required
 from ..services import catalog, customers, settings, shop
 from ..services.charges import charge_and_commit
@@ -162,6 +163,7 @@ def list_pedidos():
 
 @bp.route("/api/pedidos", methods=["POST"])
 @limiter.limit("5 per minute;20 per hour", exempt_when=is_authenticated)
+@idempotent
 def post_pedido():
     """Checkout público (canal TiendaWeb) o Vendedor Express (con sesión)."""
     admin = is_authenticated()
@@ -195,6 +197,7 @@ def patch_estado(folio: str):
 
 @bp.route("/api/pedidos/<folio>/liquidar", methods=["POST"])
 @login_required
+@idempotent
 def post_liquidar(folio: str):
     """Registra el saldo como pago MANUAL: crea su fila en `pagos` (efectivo o
     transferencia). Un cobro CoDi solo se marca pagado con el aviso de pey."""

@@ -358,7 +358,24 @@ def test_estado_por_folio_no_aprueba_con_saldo_pendiente(app, admin, client, new
 
 
 # --- 4) Límite de notificaciones con concurrencia -----------------------------------
-def test_limite_por_telefono_aguanta_concurrencia(app, admin, make_product, fake_pey, monkeypatch):
+def _concurrent_push_statuses(app, folios, *, logged_in: bool):
+    def ask(folio):
+        http = app.test_client()
+        if logged_in:
+            assert http.post("/api/auth/login", json={"username": "miguel", "password": ADMIN_PASSWORD}).status_code == 200
+        return http.post(
+            "/api/pagos/solicitar-codi", json={"folio": folio, "telefono": "5512345678"}
+        ).status_code
+
+    limiter.enabled = False
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return sorted(pool.map(ask, folios))
+    finally:
+        limiter.enabled = True
+
+
+def _eight_unpaid_sales(admin, make_product, monkeypatch):
     product_id = make_product(stock=50)
     folios = []
     for _ in range(8):
@@ -372,20 +389,23 @@ def test_limite_por_telefono_aguanta_concurrencia(app, admin, make_product, fake
         return real(*args, **kwargs)
 
     monkeypatch.setattr(pey_client, "create_push", slow)
-    limiter.enabled = False
+    return folios
 
-    def ask(folio):
-        return app.test_client().post(
-            "/api/pagos/solicitar-codi", json={"folio": folio, "telefono": "5512345678"}
-        ).status_code
 
-    try:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            statuses = sorted(pool.map(ask, folios))
-    finally:
-        limiter.enabled = True
+def test_limite_por_telefono_aguanta_concurrencia(app, admin, make_product, fake_pey, monkeypatch):
+    """Panel (con sesión): 3 notificaciones cada 10 minutos."""
+    folios = _eight_unpaid_sales(admin, make_product, monkeypatch)
+    statuses = _concurrent_push_statuses(app, folios, logged_in=True)
     assert statuses == [200] * 3 + [429] * 5, statuses
     assert len(fake_pey.push_calls) == 3
+
+
+def test_limite_publico_por_telefono_aguanta_concurrencia(app, admin, make_product, fake_pey, monkeypatch):
+    """Sin sesión: 1 notificación cada 30 minutos por teléfono, aun con 8 peticiones a la vez."""
+    folios = _eight_unpaid_sales(admin, make_product, monkeypatch)
+    statuses = _concurrent_push_statuses(app, folios, logged_in=False)
+    assert statuses == [200] + [429] * 7, statuses
+    assert len(fake_pey.push_calls) == 1
 
 
 # --- 5) pey-smoke no toca ninguna venta -------------------------------------------

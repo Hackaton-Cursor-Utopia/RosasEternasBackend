@@ -29,7 +29,7 @@ def _get_or_404(customer_id: int) -> Sujeto:
 @bp.route("/api/customers", methods=["GET"])
 @login_required
 def list_customers():
-    query = service.customers_query(q=text_arg("q"), phone=text_arg("phone", 10))
+    query = service.customers_query(q=text_arg("q"), phone=text_arg("phone", 20))
     limit, offset = pagination()
     total = db.session.scalar(select(func.count()).select_from(query.subquery()))
     items = db.session.scalars(

@@ -183,8 +183,11 @@ def test_push_desde_la_tienda(app, client, make_product, fake_pey):
     with app.app_context():
         db.session.execute(update(Pago).values(fechapago=utcnow() - timedelta(seconds=90)))
         db.session.commit()
-    assert client.post("/api/pagos/solicitar-codi", json=request).get_json()["paymentId"] != body["paymentId"]
-    assert len(fake_pey.push_calls) == 2
+    # Tras el minuto, la tienda pública solo reenvía 1 push por teléfono cada 30 min (3 dic 2026).
+    again = client.post("/api/pagos/solicitar-codi", json=request)
+    assert again.status_code == 429, again.get_json()
+    assert 0 < again.get_json()["details"]["retry_after_seconds"] <= 1800
+    assert len(fake_pey.push_calls) == 1
 
 
 @pytest.mark.parametrize(

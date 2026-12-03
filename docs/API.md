@@ -1,6 +1,6 @@
 # API del backend de Rosas Eternas
 
-Contrato vigente (30 nov 2026), sobre el esquema v2.3 de `DataBase/`. Para Leonardo.
+Contrato vigente (actualizado el 3 dic 2026), sobre el esquema v2.4 de `DataBase/`. Para Leonardo.
 Los ejemplos salen del backend real con un pey falso. Reemplaza a la sección 4 de
 `DISENO_BACKEND_DAVID.md` donde difieran.
 
@@ -14,7 +14,7 @@ python -m venv .venv && source .venv/bin/activate      # una sola vez
 pip install -r requirements-dev.txt                    # una sola vez
 cp .env.example .env     # si no existe; deja FLASK_ENV=development (sin definir se asume production)
 docker compose up -d db                                # o cualquier Postgres 16 local
-flask db upgrade                                       # crea el esquema v2.3
+flask db upgrade                                       # crea el esquema v2.4 (migraciones 0001 a 0003)
 psql "postgresql://rosas:rosas@127.0.0.1:5433/rosas_eternas" -f ../DataBase/seed.sql       # obligatorio
 psql "postgresql://rosas:rosas@127.0.0.1:5433/rosas_eternas" -f ../DataBase/seed_data.sql  # arreglos de ejemplo
 flask create-user miguel                               # pide la contraseña (10+ caracteres)
@@ -73,11 +73,32 @@ No comprueba `PEY_WEBHOOK_SECRET`.
 | 403 | `FORBIDDEN_ORIGIN` | `Origin` distinto de `APP_ORIGIN` |
 | 404 / 405 | `NOT_FOUND`, `METHOD_NOT_ALLOWED` | |
 | 409 | `OUT_OF_STOCK`, `PRICE_CHANGED`, `SALE_NOT_PAYABLE`, `AMOUNT_EXCEEDS_BALANCE`, `INVALID_TRANSITION`, `CONFLICT` | |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | La misma `Idempotency-Key` ya se usó con otra petición (sección "Idempotencia") |
 | 413 | `PAYLOAD_TOO_LARGE` | Más de 6 MB (imágenes) o 256 KB (JSON) |
 | 429 | `RATE_LIMITED` | Demasiadas peticiones |
 | 502 | `PEY_REJECTED` | pey respondió 4xx (`details.pey_status`) |
 | 503 | `PEY_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, `DB_UNAVAILABLE`, `NOT_CONFIGURED` | pey (sin llave, caído o sin respuesta), R2, base, webhook sin secreto |
 | 500 | `INTERNAL_ERROR` | Cualquier otro |
+
+### Idempotencia (`Idempotency-Key`)
+
+Para que un doble clic, un reintento de red o un doble envío no creen dos ventas ni dos cobros,
+el front manda la cabecera **`Idempotency-Key: <UUID>`** (8 a 80 caracteres `A-Za-z0-9_-`) en
+estos POST: `/api/sales`, `/api/sales/:id/payments`, `/api/pedidos`, `/api/pedidos/:folio/liquidar`,
+`/api/pagos/solicitar-codi`, `/api/pagos/solicitar-qr`, `/api/printable-qrs`,
+`/api/shop/orders` y `/api/shop/orders/:token/payments`.
+
+- Se genera **un UUID por intento** del usuario (al abrir el cobro o al pulsar "Registrar") y se
+  reutiliza solo para reenviar ese mismo intento. Una venta nueva lleva una clave nueva.
+- Misma clave + mismo método, ruta, sesión y cuerpo: devuelve **la misma respuesta con el mismo
+  status** (por ejemplo 201 con el mismo `order_token`) y la cabecera `Idempotent-Replayed: true`;
+  no crea nada ni llama a pey. Dos envíos simultáneos con la misma clave se serializan.
+- Misma clave con otro cuerpo, otra ruta u otra sesión: **422** `IDEMPOTENCY_KEY_REUSED`.
+- Clave con formato inválido: 400 `VALIDATION_ERROR`.
+- Solo se guardan respuestas 2xx: si falló (pey caído, 409, 429), la misma clave se puede reintentar.
+  Las claves se conservan 24 horas.
+- Sin la cabecera todo funciona como antes (el doble envío con push sigue detectándose por cuerpo
+  idéntico en 60 s).
 
 El backend **nunca** repite solo un `POST` a pey (salvo 429). Si un cobro **QR** falla con
 502/503 no queda venta ni cobro guardado y se puede reintentar.
@@ -86,8 +107,11 @@ El backend **nunca** repite solo un `POST` a pey (salvo 429). Si un cobro **QR**
 `details.push_may_have_been_sent: true`), la notificación **puede haber llegado** al celular.
 No se guarda la venta ni el cobro, pero sí el intento: hay que revisar el celular antes de
 reenviar. El servidor rechaza otro envío a ese número durante 60 s (429) y admite como máximo
-**3 intentos por teléfono cada 10 minutos**, contando los fallidos, también con sesión
-(`details.retry_after_seconds`). Si esa notificación perdida se paga, entra por el webhook o la
+**3 intentos por teléfono cada 10 minutos** con la sesión de Miguel, contando los fallidos
+(`details.retry_after_seconds`). **Sin sesión (tienda pública)** es más estricto: **1 notificación
+por teléfono cada 30 minutos**, máximo **3 por teléfono y 10 por IP al día** (`SHOP_PUSH_PER_PHONE_DAILY`,
+`SHOP_PUSH_PER_IP_DAILY`) y `SHOP_ALLOW_PUSH=0` la apaga (409 `CONFLICT`, `details.fields.pay_method: "qr"`).
+Todos esos 429 traen `details.retry_after_seconds`; el front debe ofrecer pagar con QR. Si esa notificación perdida se paga, entra por el webhook o la
 conciliación (como cobro de la venta o como "pago sin pedido").
 
 ## 3. Tabla de endpoints
@@ -138,13 +162,14 @@ Producto (extracto):
 | Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
 |---|---|---|---|---|
 | `POST /api/sales` | S | Ver abajo | 201 `{sale, payment\|null, order_token}`; **200** si era un doble envío con push (`order_token: null`) | 400, 404, 409, 429, 502, 503 |
-| `GET /api/sales` | S | `?from&to` (AAAA-MM-DD, hora CDMX), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}` (el resumen no suma canceladas) | 400 |
+| `GET /api/sales` | S | `?period=today\|week\|month` (hora CDMX; semana desde el lunes, mes desde el día 1) o `?from&to` (AAAA-MM-DD, hora CDMX; tienen prioridad), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}`. El resumen se calcula en el servidor sobre **todo el filtro** (no solo la página) y no suma canceladas; `tax_total` es el IVA trasladado de las ventas del filtro. Cada venta de `items` trae `items:[{name,qty,line_total}]` e `items_summary` | 400 |
 | `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
 | `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
 | `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
 | `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado}` | 200 Venta | 404, 409 |
 | `POST /api/payments/:id/review` | S | `{decision: accept\|reject, note?}` | 200 `{sale, payment}` | 404, 409 |
-| `GET /api/sales/export.csv` | S | `?by=payment\|sale` y los filtros de la lista | CSV UTF-8 con BOM | 400 |
+| `GET /api/sales/export.csv` | S | `?by=payment\|sale` y los mismos filtros de la lista (incluido `period`) | CSV UTF-8 con BOM | 400 |
+| `GET /api/payments/:id/print-data` | S | | 200 datos para imprimir el QR de un cobro pendiente (abajo) | 404, 409 |
 
 Cuerpo de `POST /api/sales`:
 
@@ -163,10 +188,21 @@ Cuerpo de `POST /api/sales`:
   "charge": {"method": "qr", "expiration_minutes": 15},
   "delivery": {"type": "delivery", "address": {"street": "Amsterdam 88", "neighborhood": "Condesa", "postal_code": "06100"}},
   "expected_total": null,
+  "immediate_delivery": false,
   "contact_origin": "WhatsApp",
   "notes": ""
 }
 ```
+
+- `immediate_delivery` (por omisión `false`): marca una **venta de vitrina que se entrega al momento**.
+  Cuando la venta se liquida (webhook, conciliación, pago manual o al aceptar un pago en revisión),
+  el **servidor** pasa `order_status` de `Pendiente` a `Listo`, aunque la pantalla de cobro ya
+  esté cerrada. Con anticipo, ocurre al liquidar el saldo. La respuesta de la venta trae
+  `immediate_delivery`. La tienda pública lo ignora.
+- Punto de venta: varios renglones con cantidades en `items`; venta express por nombre y precio final
+  con `express: {name, unit_price, save_to_inventory}` (con `true` crea el arreglo en inventario con
+  stock 0); anticipo con `deposit: {type: "percent", value: 30|50|n}` o `{type: "amount", value}`
+  (cualquier monto mayor que 0 y menor que el total).
 
 - `payment_plan`: `full` (por omisión) o `deposit`. Con anticipo se manda `deposit_amount`
   (`0 < x < total`) o `deposit` (`percent`/`amount`), y `customer` es obligatorio.
@@ -237,9 +273,9 @@ fecha,folio,tipo_cobro,concepto,subtotal,iva,total,metodo,id_transaccion,estatus
 
 | Método y ruta | Auth | Query / cuerpo | Respuesta |
 |---|---|---|---|
-| `GET /api/customers` | S | `?q&phone&limit&offset` (autocompletar) | 200 `{items:[Customer], total}` |
-| `GET /api/customers/balances` | S | `?status=pending\|settled&q` | 200 `{items, summary:{customers,balance}}` |
-| `GET /api/customers/:id` | S | | 200 `{customer, sales, payments, totals}` |
+| `GET /api/customers` | S | `?q&phone&limit&offset` (autocompletar). `q` busca en nombre o teléfono (aunque se escriba "55 1234" o "55-1234"); `phone` acepta con o sin espacios: con 10 dígitos es exacto y con menos, "empieza con" (se normaliza `+52`) | 200 `{items:[Customer], total}` |
+| `GET /api/customers/balances` | S | `?status=pending\|settled&q` (`q` como arriba) | 200 `{items, summary:{customers,balance}}` (`balance` = total por cobrar del filtro) |
+| `GET /api/customers/:id` | S | | 200 `{customer, sales, payments, totals}`: `sales` son ventas con `folio`, `items:[{name,qty,line_total}]`, `total`, `amount_paid`, `balance`; `payments` traen `kind`, `method`, `status`, `amount`, `paid_at` y `folio`; `totals:{total,amount_paid,balance}` (sin canceladas) |
 | `PUT /api/customers/:id` | S | `{name?, notes?}` (el teléfono no se edita) | 200 Customer |
 
 ```json
@@ -251,6 +287,8 @@ fecha,folio,tipo_cobro,concepto,subtotal,iva,total,metodo,id_transaccion,estatus
 ```
 
 Solo aparecen clientes con algún pago recibido (un pedido sin pagar no es deuda todavía).
+Para **cobrar el saldo** de una venta con QR o push: `POST /api/sales/:id/payments` con
+`{method: "qr"}` o `{method: "push", phone?}` (sin `amount` = todo el saldo).
 
 ### Alertas (aviso "Recibiste $X")
 
@@ -276,15 +314,28 @@ en el resto. Sonar una vez por `id` y reconocer al cerrar.
 
 | Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
 |---|---|---|---|---|
-| `GET /api/printable-qrs` | S | `?active&product_id` | 200 `{items}` | |
+| `GET /api/printable-qrs` | S | `?active&product_id&q` (`q` busca por nombre del arreglo) | 200 `{items}` | |
+| `GET /api/printable-qrs/:id` | S | | 200 QR imprimible | 404 |
 | `POST /api/printable-qrs` | S | `{product_id, force_new?}` | 201 nuevo, o 200 si ya había uno vigente al mismo precio | 404, 409, 502, 503 |
 | `POST /api/printable-qrs/:id/deactivate` | S | | 200 | 404 |
 
 ```json
-{"id": 1, "product_id": 1, "product_name": "Ramo Café Toffee", "amount": "350.00",
+{"id": 1, "product_id": 1, "product_name": "Ramo Café Toffee", "product_sku": "DE-001",
+ "product_image_url": null, "amount": "350.00",
  "num_ref": "9000000", "codi_qr_id": "…", "qr_string": "{\"TYP\":20, …}", "is_active": true}
 ```
 
+`GET /api/payments/:id/print-data` (QR de un cobro, para imprimir; solo si el cobro es QR, está
+pendiente y vigente; si no, 409 `SALE_NOT_PAYABLE`):
+
+```json
+{"payment_id": 1, "sale_id": 1, "folio": "DE-261130-5653B", "concept": "Rosas Eternas #1",
+ "kind": "deposit", "amount": "210.00", "sale_total": "700.00", "balance": "700.00",
+ "qr_string": "{\"TYP\":20, …}", "expires_at": "2026-11-30T07:44:50Z",
+ "customer_name": "Laura Pérez", "items": [{"name": "Ramo Café Toffee", "qty": 2}],
+ "printed_at": "2026-11-30T07:30:00Z"}
+```
+`customer_name` es `null` para el cliente de mostrador. Dibujar el QR con `qr_string` tal cual.
 Cada pago de un QR impreso crea una venta nueva. Según la documentación de pey un QR se puede
 pagar varias veces; **falta comprobarlo con $0.01 antes de imprimir** (pasos en la sección 6).
 
@@ -318,7 +369,9 @@ Respuesta de `POST /api/shop/quote` (para mostrar totales antes de confirmar):
 ```
 
 `subtotal` y `extras_total` van sin IVA; `unit_price` y `line_total`, con IVA.
-`deposit_allowed` es verdadero con sesión o con `SHOP_ALLOW_DEPOSIT=1`. Para confirmar, se puede
+`deposit_allowed` es verdadero con sesión o con `SHOP_ALLOW_DEPOSIT=1`. Con sesión (o con anticipo
+permitido) también viene `deposit_options: [{"percent": 30, "amount": "..."}, {"percent": 50, "amount": "..."}]`
+para los botones del punto de venta (si no, `[]`); el renglón `express` se cotiza sin guardarse. Para confirmar, se puede
 mandar `total` como `expected_total` y recibir 409 `PRICE_CHANGED` si cambió.
 
 Las rutas públicas nunca devuelven datos guardados de un cliente (el teléfono puede ser de otra
@@ -326,8 +379,10 @@ persona): el nombre para la pantalla lo conserva el navegador. Un pedido web sin
 aparece en la ficha del cliente ni cambia sus datos; si el nombre capturado difiere, queda en las
 notas de la venta. Un segundo pedido web idéntico (todo el cuerpo igual) con push en menos de 60 s responde 429.
 
-La tienda cobra **solo el total** (`SHOP_ALLOW_DEPOSIT=0`). Máximo 3 notificaciones por
-teléfono cada 10 minutos. `status_url` supone la ruta `/pedidos?token=…`: la define el front.
+La tienda cobra **solo el total** (`SHOP_ALLOW_DEPOSIT=0`). Notificaciones push desde la tienda:
+1 por teléfono cada 30 minutos y tope diario por teléfono y por IP (429 con
+`details.retry_after_seconds`); con `SHOP_ALLOW_PUSH=0`, `pay_method: "push"` responde 409
+(ver sección 2). `status_url` supone la ruta `/pedidos?token=…`: la define el front.
 
 ### Contrato heredado del front actual
 
@@ -349,7 +404,8 @@ Funciona sin cambiar el front, salvo el login (sección 4).
   pagado. Campos nuevos sin ambigüedad: `montoPagado` y `montoPorPagar`.
 - `estadoPago`: `pendiente`, `pagado` o `verificando` (en revisión).
 - Un segundo clic en menos de 60 s no manda otra notificación; un QR vigente por el mismo
-  monto se reutiliza.
+  monto se reutiliza. Sin sesión, "reenviar" una notificación solo se admite pasados 30 minutos
+  (429 con `retry_after_seconds`; ver sección 2).
 - **Sin sesión** se ignoran `folio` y `notaInterna` (el folio lo asigna el servidor: usar el de
   la respuesta) y `clienteNombre`, `clienteTelefono` y `clienteCorreo` son los que se mandaron.
 

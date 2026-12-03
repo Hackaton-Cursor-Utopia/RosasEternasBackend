@@ -5,13 +5,15 @@ Todo requiere la sesión de Miguel.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from flask import Blueprint, Response, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
 from ..http import bool_arg, choice_arg, date_arg, int_arg, pagination, parse_body, text_arg
-from ..models import QRImprimible
+from ..models import Pago, Producto, QRImprimible
 from ..models.sale import ESTADOS_PAGO_PEDIDO, ESTADOS_PEDIDO
 from ..schemas.sales import (
     CancelIn,
@@ -22,11 +24,15 @@ from ..schemas.sales import (
     SaleStatusIn,
     serialize_payment,
     serialize_printable_qr,
+    serialize_sale_customer,
+    visible_qr,
     serialize_sale,
     serialize_sale_summary,
 )
+from ..services.idempotency import idempotent
 from ..security import login_required
 from ..services import csv_export, printable_qrs
+from ..services.customers import like_pattern
 from ..services.charges import charge_and_commit
 from ..services.payments import resolve_review
 from ..services.sales import (
@@ -37,7 +43,9 @@ from ..services.sales import (
     list_sales,
     set_order_status,
 )
-from ..timeutil import to_local, utcnow
+from ..errors import AppError
+from ..money import to_str
+from ..timeutil import iso_z, to_local, utcnow
 
 bp = Blueprint("sales", __name__)
 
@@ -52,10 +60,24 @@ _ORDER_STATUS = {
 }
 
 
+def _period_range(period: str | None) -> tuple[date | None, date | None]:
+    """hoy / semana (desde el lunes) / mes (desde el día 1), en hora de la Ciudad de México."""
+    if period is None:
+        return None, None
+    today = to_local(utcnow()).date()
+    if period == "today":
+        return today, today
+    if period == "week":
+        return today - timedelta(days=today.weekday()), today
+    return today.replace(day=1), today
+
+
 def _filters() -> SaleFilters:
+    date_from, date_to = date_arg("from"), date_arg("to")
+    period_from, period_to = _period_range(choice_arg("period", ("today", "week", "month")))
     return SaleFilters(
-        date_from=date_arg("from"),
-        date_to=date_arg("to"),
+        date_from=date_from or period_from,
+        date_to=date_to or period_to,
         status=choice_arg("status", _STATUS_FILTERS),
         order_status=choice_arg("order_status", ESTADOS_PEDIDO),
         payment_status=choice_arg("payment_status", ESTADOS_PAGO_PEDIDO),
@@ -84,6 +106,7 @@ def list_():
 
 @bp.route("/api/sales", methods=["POST"])
 @login_required
+@idempotent
 def create():
     payload = parse_body(SaleCreateIn)
     result = create_sale(payload)
@@ -126,6 +149,7 @@ def detail(order_id: int):
 
 @bp.route("/api/sales/<int:order_id>/payments", methods=["POST"])
 @login_required
+@idempotent
 def create_payment(order_id: int):
     payload = parse_body(PaymentCreateIn)
     _, payment, reused = charge_and_commit(
@@ -181,12 +205,22 @@ def list_printable():
         query = query.where(QRImprimible.activo.is_(active))
     if request.args.get("product_id"):
         query = query.where(QRImprimible.ridproducto == int_arg("product_id"))
+    name = text_arg("q")
+    if name:
+        query = query.where(
+            QRImprimible.ridproducto.in_(
+                select(Producto.ridproducto).where(
+                    Producto.nombreramo.ilike(like_pattern(name), escape="\\")
+                )
+            )
+        )
     items = db.session.scalars(query.order_by(QRImprimible.ridqrimprimible.desc())).all()
     return jsonify({"items": [serialize_printable_qr(qr) for qr in items]})
 
 
 @bp.route("/api/printable-qrs", methods=["POST"])
 @login_required
+@idempotent
 def create_printable():
     payload = parse_body(PrintableQrIn)
     qr, created = printable_qrs.create_printable_qr(payload.product_id, force_new=payload.force_new)
@@ -197,3 +231,48 @@ def create_printable():
 @login_required
 def deactivate_printable(qr_id: int):
     return jsonify(serialize_printable_qr(printable_qrs.deactivate(qr_id)))
+
+
+@bp.route("/api/printable-qrs/<int:qr_id>", methods=["GET"])
+@login_required
+def printable_detail(qr_id: int):
+    qr = db.session.scalar(
+        select(QRImprimible).where(QRImprimible.ridqrimprimible == qr_id).options(selectinload(QRImprimible.producto))
+    )
+    if qr is None:
+        raise AppError("QR no encontrado.", code="NOT_FOUND")
+    return jsonify(serialize_printable_qr(qr))
+
+
+@bp.route("/api/payments/<int:payment_id>/print-data", methods=["GET"])
+@login_required
+def payment_print_data(payment_id: int):
+    """Lo necesario para imprimir el QR de un cobro pendiente (hoja o ticket)."""
+    payment = db.session.get(Pago, payment_id) if payment_id <= 2_147_483_647 else None
+    if payment is None:
+        raise AppError("Cobro no encontrado.", code="NOT_FOUND")
+    order = get_order(payment.ridpedido)
+    qr_string = visible_qr(payment) if payment.canalcobro == "QR" else None
+    if qr_string is None:
+        raise AppError(
+            "Este cobro no tiene un QR vigente para imprimir (ya se pagó, venció o no es un cobro con QR).",
+            code="SALE_NOT_PAYABLE",
+        )
+    customer = serialize_sale_customer(order)
+    return jsonify(
+        {
+            "payment_id": payment.ridpago,
+            "sale_id": order.ridpedido,
+            "folio": order.folio,
+            "concept": payment.concepto,
+            "kind": serialize_payment(payment)["kind"],
+            "amount": to_str(payment.monto),
+            "sale_total": to_str(order.total),
+            "balance": to_str(order.saldo),
+            "qr_string": qr_string,
+            "expires_at": iso_z(payment.venceen),
+            "customer_name": None if customer["walk_in"] else customer["name"],
+            "items": [{"name": d.nombreproducto, "qty": d.cantidad} for d in order.detalles],
+            "printed_at": iso_z(utcnow()),
+        }
+    )

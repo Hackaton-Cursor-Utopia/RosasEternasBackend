@@ -54,6 +54,10 @@ def _set_totals(order: Pedido, payments: list[Pago]) -> None:
     if paid > 0 and order.saldo <= 0:
         if order.liquidadoen is None:
             order.liquidadoen = utcnow()
+        # Venta de vitrina de entrega inmediata: al liquidarse queda lista, sin
+        # depender de que la pantalla de cobro siga abierta.
+        if order.entregainmediata and order.estadopedido == "Pendiente":
+            order.estadopedido = "Listo"
     else:
         order.liquidadoen = None
 

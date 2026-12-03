@@ -97,12 +97,17 @@ class Config:
 
     QR_DEFAULT_EXPIRATION_MIN = _env_int("QR_DEFAULT_EXPIRATION_MIN", 15)
 
-    # --- Reglas de negocio pendientes de confirmar (un solo lugar) ---
-    # Diseño 5.3-2 (Miguel): al cancelar se regresa el stock apartado si no se entregó.
+    # --- Reglas de negocio (un solo lugar; las decididas por José el 3 dic 2026 son definitivas) ---
+    # Definitivo (José, 3 dic 2026). Diseño 5.3-2: al cancelar se regresa el stock apartado si no se entregó.
     RESTOCK_ON_CANCEL = _env_bool("RESTOCK_ON_CANCEL", True)
     # Diseño D11: la tienda en línea solo cobra el total.
     SHOP_ALLOW_DEPOSIT = _env_bool("SHOP_ALLOW_DEPOSIT", False)
-    # Tarea opcional (Miguel y José): pagos en efectivo o transferencia.
+    # Notificación push CoDi desde la tienda pública (sin sesión). 0 = apagada (solo QR).
+    SHOP_ALLOW_PUSH = _env_bool("SHOP_ALLOW_PUSH", True)
+    # Topes diarios de la tienda pública (además de 1 push por teléfono cada 30 min).
+    SHOP_PUSH_PER_PHONE_DAILY = _env_int("SHOP_PUSH_PER_PHONE_DAILY", 3)
+    SHOP_PUSH_PER_IP_DAILY = _env_int("SHOP_PUSH_PER_IP_DAILY", 10)
+    # Definitivo (José, 3 dic 2026): pagos en efectivo o transferencia.
     ALLOW_MANUAL_PAYMENTS = _env_bool("ALLOW_MANUAL_PAYMENTS", True)
 
     # --- Conciliación ---
@@ -155,6 +160,9 @@ class TestConfig(Config):
     RESTOCK_ON_CANCEL = True
     SHOP_ALLOW_DEPOSIT = False
     ALLOW_MANUAL_PAYMENTS = True
+    SHOP_ALLOW_PUSH = True
+    SHOP_PUSH_PER_PHONE_DAILY = 3
+    SHOP_PUSH_PER_IP_DAILY = 10
     SCHEDULER_ENABLED = False
     R2_ACCOUNT_ID = "test-r2-account"
     R2_ACCESS_KEY_ID = "test-r2-access-key"
