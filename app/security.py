@@ -103,7 +103,9 @@ def register_security(app: Flask) -> None:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if request.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
-        response.headers["Content-Security-Policy"] = _content_security_policy(app)
+        response.headers["Content-Security-Policy"] = _content_security_policy(
+            app, service_worker=request.path == "/sw.js"
+        )
         return response
 
     @app.after_request
@@ -123,21 +125,31 @@ def register_security(app: Flask) -> None:
         return response
 
 
-def _content_security_policy(app: Flask) -> str:
-    """CSP para la SPA: fuentes de Google y las imágenes externas que usa el front."""
+def _content_security_policy(app: Flask, *, service_worker: bool = False) -> str:
+    """CSP para la SPA: fuentes de Google y las imágenes externas que usa el front.
+
+    El service worker de la PWA (`/sw.js`) trae su propia CSP y sus `fetch` se rigen por
+    `connect-src`, no por `img-src`: sin los dominios de abajo el worker no podría pedir las
+    fotos de R2, el logo ni las fuentes y la tienda los mostraría rotos. Se amplía solo en la
+    respuesta del worker; las páginas conservan `connect-src 'self'`.
+    """
     images = ["'self'", "data:", "blob:", "https://lh3.googleusercontent.com"]
     r2_public_url = (app.config.get("R2_PUBLIC_URL") or "").rstrip("/")
     if r2_public_url:
         images.append(r2_public_url)
     # Las capas de personalización viven en un bucket r2.dev (seed.sql).
     images.append("https://*.r2.dev")
+    connect = ["'self'"]
+    if service_worker:
+        connect += [h for h in images if h.startswith("https://")]
+        connect += ["https://fonts.googleapis.com", "https://fonts.gstatic.com"]
     directives = [
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
         "img-src " + " ".join(images),
-        "connect-src 'self'",
+        "connect-src " + " ".join(connect),
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'self'",

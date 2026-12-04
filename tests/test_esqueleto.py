@@ -47,6 +47,24 @@ def test_security_headers(client):
     assert "Access-Control-Allow-Origin" not in response.headers  # sin CORS
 
 
+def test_csp_connect_src_solo_se_amplia_para_el_service_worker(app, tmp_path, monkeypatch):
+    """El worker necesita pedir fotos y fuentes de otros dominios; las páginas no."""
+    (tmp_path / "index.html").write_text("<html></html>")
+    (tmp_path / "sw.js").write_text("// worker")
+    monkeypatch.setenv("FRONTEND_DIST_DIR", str(tmp_path))
+    client = app.test_client()
+
+    def connect_src(path):
+        csp = client.get(path).headers["Content-Security-Policy"]
+        return next(d for d in csp.split("; ") if d.startswith("connect-src")).split()[1:]
+
+    assert connect_src("/tienda") == ["'self'"]
+    assert connect_src("/api/health") == ["'self'"]
+    worker = connect_src("/sw.js")
+    assert "'self'" in worker and "https://*.r2.dev" in worker
+    assert "https://fonts.googleapis.com" in worker and "https://fonts.gstatic.com" in worker
+
+
 def test_request_id_ajeno_no_se_refleja(client):
     response = client.get("/api/health", headers={"X-Request-Id": "<script>alert(1)</script>"})
     assert "<" not in response.headers["X-Request-Id"]
