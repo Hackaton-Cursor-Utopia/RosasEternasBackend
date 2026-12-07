@@ -177,7 +177,13 @@ def _resolve_line(item) -> _Line:
         )
 
     if item.express is not None:
-        unit_gross = positive_money(item.express.unit_price)
+        if item.express.unit_price_net is not None:
+            unit_net = positive_money(item.express.unit_price_net)
+            line_in = LineIn(qty=item.qty, tax_rate=DEFAULT_TAX_RATE, unit_net=unit_net)
+        else:  # compatibilidad: precio final con IVA
+            unit_gross = positive_money(item.express.unit_price)
+            unit_net = net_price(unit_gross, DEFAULT_TAX_RATE)
+            line_in = LineIn(qty=item.qty, tax_rate=DEFAULT_TAX_RATE, unit_gross=unit_gross)
         product = None
         if item.express.save_to_inventory:
             from .products import _new_sku
@@ -185,7 +191,7 @@ def _resolve_line(item) -> _Line:
             product = Producto(
                 sku=_new_sku(),
                 nombreramo=item.express.name,
-                preciosiniva=net_price(unit_gross, DEFAULT_TAX_RATE),
+                preciosiniva=unit_net,
                 tasaiva=DEFAULT_TAX_RATE,
                 stock=0,  # es un encargo
                 activo=True,
@@ -193,7 +199,7 @@ def _resolve_line(item) -> _Line:
             db.session.add(product)
             db.session.flush()
         return _Line(
-            line=LineIn(qty=item.qty, tax_rate=DEFAULT_TAX_RATE, unit_gross=unit_gross),
+            line=line_in,
             name=item.express.name,
             description=item.description,
             product=product,

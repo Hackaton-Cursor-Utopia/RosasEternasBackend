@@ -180,7 +180,7 @@ Cuerpo de `POST /api/sales`:
   "items": [
     {"product_id": 1, "qty": 2},
     {"product_id": 1, "qty": 1, "made_to_order": true},
-    {"express": {"name": "Ramo por encargo", "unit_price": "450.00", "save_to_inventory": false}},
+    {"express": {"name": "Ramo por encargo", "unit_price_net": "300.00", "save_to_inventory": false}},
     {"custom": {"roses": 12, "ribbon": "morado", "paper": "marfil", "rose_color": "vino-tinto"},
      "extras": [{"key": "perlas"}], "dedication": {"to": "Ana", "from": "Luis", "message": "..."}}
   ],
@@ -199,14 +199,17 @@ Cuerpo de `POST /api/sales`:
   el **servidor** pasa `order_status` de `Pendiente` a `Listo`, aunque la pantalla de cobro ya
   esté cerrada. Con anticipo, ocurre al liquidar el saldo. La respuesta de la venta trae
   `immediate_delivery`. La tienda pública lo ignora.
-- Punto de venta: varios renglones con cantidades en `items`; venta express por nombre y precio final
-  con `express: {name, unit_price, save_to_inventory}` (con `true` crea el arreglo en inventario con
-  stock 0); anticipo con `deposit: {type: "percent", value: 30|50|n}` o `{type: "amount", value}`
+- Punto de venta: varios renglones con cantidades en `items`; venta express por nombre y **precio sin IVA**
+  con `express: {name, unit_price_net, save_to_inventory}` (con `true` crea el arreglo en inventario con
+  stock 0 y `preciosiniva = unit_price_net`). El servidor calcula el IVA (16 %, redondeo por renglón)
+  y el total: `unit_price_net: "300.00"` da IVA 48.00 y total 348.00. Por compatibilidad sigue
+  aceptándose `unit_price` (precio final con IVA) en lugar de `unit_price_net`, pero se manda
+  exactamente uno de los dos (si no, 400); anticipo con `deposit: {type: "percent", value: 30|50|n}` o `{type: "amount", value}`
   (cualquier monto mayor que 0 y menor que el total).
 
 - `payment_plan`: `full` (por omisión) o `deposit`. Con anticipo se manda `deposit_amount`
   (`0 < x < total`) o `deposit` (`percent`/`amount`), y `customer` es obligatorio.
-- Cada renglón lleva exactamente uno de `product_id`, `express` (precio final con IVA) o
+- Cada renglón lleva exactamente uno de `product_id`, `express` (`unit_price_net` sin IVA; `unit_price` con IVA solo por compatibilidad) o
   `custom` (tarifa por rosa sin IVA, desde `TarifasPorRosa`).
 - `charge.method`: `qr`, `push`, `manual` (efectivo o transferencia, queda pagado) o `none`.
   Vigencia: 6 minutos a 7 días (por omisión 15 min).

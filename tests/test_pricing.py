@@ -39,6 +39,11 @@ def test_express_precio_final():
     assert line.line_total == Decimal("450.00")
 
 
+def test_express_precio_sin_iva():
+    totals = calc_totals([LineIn(qty=1, tax_rate=Decimal("0.16"), unit_net=Decimal("300.00"))])
+    assert (totals.subtotal, totals.tax_total, totals.total) == (Decimal("300.00"), Decimal("48.00"), Decimal("348.00"))
+
+
 @pytest.mark.parametrize(
     "lines",
     [

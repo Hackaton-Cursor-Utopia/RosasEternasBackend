@@ -159,6 +159,57 @@ def test_express_guarda_en_inventario(app, admin, fake_pey):
         assert product.stock == 0 and product.preciosiniva == Decimal("387.93")
 
 
+def test_express_precio_sin_iva(app, admin, fake_pey):
+    """El renglón express recibe el precio SIN IVA; el servidor calcula IVA y total."""
+    response = admin.post(
+        "/api/sales",
+        json={"items": [{"express": {"name": "Ramo por encargo", "unit_price_net": "300.00",
+                                     "save_to_inventory": True}, "qty": 2}]},
+    )
+    assert response.status_code == 201, response.get_json()
+    sale = response.get_json()["sale"]
+    item = sale["items"][0]
+    assert sale["subtotal"] == "600.00" and sale["tax_total"] == "96.00" and sale["total"] == "696.00"
+    assert item["unit_price_net"] == "300.00" and item["unit_price"] == "348.00"
+    with app.app_context():
+        assert db.session.get(Producto, item["product_id"]).preciosiniva == Decimal("300.00")
+
+
+def test_express_sin_iva_redondea_por_renglon(admin, fake_pey):
+    # 99.99 * 1.16 = 115.9884 -> 115.99; IVA = 115.99 - 99.99 = 16.00.
+    response = admin.post(
+        "/api/sales", json={"items": [{"express": {"name": "Ramo", "unit_price_net": "99.99"}}]}
+    )
+    sale = response.get_json()["sale"]
+    assert sale["total"] == "115.99" and sale["tax_total"] == "16.00" and sale["subtotal"] == "99.99"
+
+
+def test_express_cotiza_sin_iva(admin):
+    response = admin.post(
+        "/api/shop/quote", json={"items": [{"express": {"name": "Ramo", "unit_price_net": "300"}}]}
+    )
+    assert response.status_code == 200, response.get_json()
+    body = response.get_json()
+    assert body["subtotal"] == "300.00" and body["tax_total"] == "48.00" and body["total"] == "348.00"
+
+
+@pytest.mark.parametrize(
+    "express",
+    [
+        {"name": "Ramo"},  # falta el precio
+        {"name": "Ramo", "unit_price_net": "300", "unit_price": "348"},  # los dos
+        {"name": "Ramo", "unit_price_net": "0"},
+        {"name": "Ramo", "unit_price_net": "-1"},
+        {"name": "Ramo", "unit_price_net": "10.001"},
+        {"name": "Ramo", "unit_price_net": "1e20"},
+    ],
+)
+def test_express_precio_sin_iva_invalido(app, admin, fake_pey, express):
+    response = admin.post("/api/sales", json={"items": [{"express": express}]})
+    assert response.status_code == 400, response.get_json()
+    assert _count(app, Pedido) == 0
+
+
 def test_express_sin_guardar_no_crea_producto(app, admin, fake_pey):
     response = admin.post(
         "/api/sales", json={"items": [{"express": {"name": "Ramo", "unit_price": "450.00"}}]}

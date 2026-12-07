@@ -40,8 +40,17 @@ class ExtraIn(_In):
 
 class ExpressItemIn(_In):
     name: str = Field(min_length=1, max_length=150)
-    unit_price: Decimal  # precio final, con IVA
+    # Precio unitario SIN IVA (el servidor calcula IVA y total). `unit_price` (con IVA) se
+    # conserva por compatibilidad: se manda exactamente uno de los dos.
+    unit_price_net: Decimal | None = None
+    unit_price: Decimal | None = None
     save_to_inventory: bool = False
+
+    @model_validator(mode="after")
+    def _un_precio(self):
+        if (self.unit_price_net is None) == (self.unit_price is None):
+            raise ValueError("El renglón express necesita exactamente uno: unit_price_net (sin IVA) o unit_price (con IVA).")
+        return self
 
 
 class CustomItemIn(_In):

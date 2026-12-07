@@ -291,3 +291,10 @@ solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md]
 - **Contexto.** Cualquiera podía mandar hasta 3 push cada 10 min a un teléfono ajeno.
 - **Decisión.** Sin sesión (tienda, checkout y "solicitar-codi" sin login): como máximo **1 push por teléfono cada 30 min**, tope diario **3 por teléfono** y **10 por IP** (`SHOP_PUSH_PER_PHONE_DAILY`, `SHOP_PUSH_PER_IP_DAILY`), y `SHOP_ALLOW_PUSH` (por omisión 1) para apagarla: con 0 el pago con push responde 409 `CONFLICT` (`details.fields.pay_method = "qr"`). Los 429 traen `details.retry_after_seconds`. Con sesión de Miguel se conserva el límite anterior (3 cada 10 min por teléfono). De la IP solo se guarda una huella en `webhookeventos.payload`, nunca la IP.
 - **Porqué.** Mantiene la función y limita el abuso contra un número ajeno.
+
+## 6 dic 2026
+
+### D28. La venta express se captura sin IVA
+- **Contexto.** Miguel escribía el precio final (con IVA) del arreglo express; José lo corrigió: el campo debe ser el precio sin IVA y el sistema calcula el IVA.
+- **Decisión.** `express` recibe `unit_price_net` (Decimal sin IVA). El servidor calcula `unit_gross = round(net × 1.16)` por renglón (D24), IVA y total; el front solo muestra una vista previa y el servidor confirma (`POST /api/shop/quote` y la respuesta de la venta). Con `save_to_inventory`, `preciosiniva = unit_price_net`. Se **conserva** `unit_price` (con IVA) por compatibilidad con clientes viejos; se manda exactamente uno de los dos (400 si faltan o vienen ambos). Los precios del Excel de Miguel siguen incluyendo IVA y los seeds guardan `precio / 1.16`; no cambian.
+- **Porqué.** Es como Miguel piensa el precio de un encargo; el redondeo por renglón y los montos Decimal siguen siendo del servidor.
