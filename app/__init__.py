@@ -62,6 +62,7 @@ def register_blueprints(app: Flask) -> None:
     from .blueprints.auth import bp as auth_bp
     from .blueprints.catalogos import bp as catalogos_bp
     from .blueprints.customers import bp as customers_bp
+    from .blueprints.dashboard import bp as dashboard_bp
     from .blueprints.health import bp as health_bp
     from .blueprints.internal import bp as internal_bp
     from .blueprints.pagos import bp as pagos_bp
@@ -79,6 +80,7 @@ def register_blueprints(app: Flask) -> None:
         auth_bp,
         products_bp,
         customers_bp,
+        dashboard_bp,
         sales_bp,
         pedidos_bp,
         pagos_bp,

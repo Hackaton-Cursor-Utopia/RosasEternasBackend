@@ -293,6 +293,50 @@ Solo aparecen clientes con algún pago recibido (un pedido sin pagar no es deuda
 Para **cobrar el saldo** de una venta con QR o push: `POST /api/sales/:id/payments` con
 `{method: "qr"}` o `{method: "push", phone?}` (sin `amount` = todo el saldo).
 
+### Resumen del panel
+
+| Método y ruta | Auth | Respuesta | Errores |
+|---|---|---|---|
+| `GET /api/dashboard` | S | 200 con todo el Resumen de Modo Administrar (abajo). Solo lectura: no cambia nada | 401 |
+
+Todo lo calcula el servidor en hora de la Ciudad de México y con Decimal (los montos van como texto
+con 2 decimales). Una **venta** es un pedido no cancelado con dinero recibido (`montopagado > 0`), la
+misma regla de `DataBase/reports.sql`; un pedido sin pagar no cuenta.
+
+```json
+{
+  "generated_at": "2026-12-07T04:13:00Z", "today": "2026-12-06",
+  "sales": {"today": {"from": "2026-12-06", "to": "2026-12-06", "count": 1, "total": "696.00",
+                      "amount_paid": "696.00", "average_ticket": "696.00"},
+            "week": {...}, "month": {...}},
+  "receivable": {"customers": 2, "balance": "847.96"},
+  "tax_month": {"from": "2026-12-01", "to": "2026-12-06", "payments": 3, "base": "899.00",
+                "tax": "143.84", "collected": "1042.84"},
+  "reviews": {"count": 1, "items": [{"payment_id": 10, "sale_id": 8, "folio": "DE-...", "customer": "...",
+              "expected": "348.00", "received": "338.00", "reason": "amount_mismatch", "paid_at": "..."}]},
+  "orders": {"by_status": {"pending": 0, "workshop": 1, "ready": 1, "en_route": 0}, "total": 2,
+             "overdue_deliveries": 0,
+             "upcoming_deliveries": [{"sale_id": 8, "folio": "DE-...", "customer": "...",
+                                      "delivery_at": "...Z", "delivery_type": "delivery|pickup",
+                                      "order_status": "Taller", "balance": "0.00"}]},
+  "inventory": {"low_threshold": 3, "out_of_stock": 1, "low_stock": 3,
+                "attention_items": [{"product_id": 4, "sku": "DE-004", "name": "...", "stock": 2}]},
+  "top_products_month": [{"name": "Ramo ...", "units": 2, "revenue": "696.00"}]
+}
+```
+
+- `sales.*`: hoy, semana (desde el lunes) y mes (desde el día 1), por la fecha del pedido. `total` es lo
+  vendido con IVA, `amount_paid` lo ya cobrado de esas ventas y `average_ticket` = `total / count` (0.00 sin ventas).
+- `receivable`: clientes con saldo y su total (`vw_saldos_clientes`, igual que `GET /api/customers/balances?status=pending`).
+- `tax_month`: IVA trasladado según la **fecha de cada pago** (`vw_contabilidad_pagos`, estatus `Pagado`,
+  como el CSV); incluye anticipos de ventas luego canceladas, porque el dinero se recibió.
+- `reviews`: pagos con `motivorevision` y sin resolver (máx. 5 en `items`, `count` es el total);
+  `reason` usa los mismos códigos que `payments[].review_reason`.
+- `orders`: pedidos con dinero recibido y estado Pendiente, Taller, Listo o EnRuta. `upcoming_deliveries`
+  (máx. 5) son los activos con `fechaentregaprogramada` de hoy en adelante; `overdue_deliveries` cuenta los activos cuya fecha ya pasó.
+- `inventory`: arreglos activos; agotado = stock 0, stock bajo = de 1 a 3. `attention_items` (máx. 6) pone primero los agotados.
+- `top_products_month`: 5 arreglos con más unidades del mes (ventas con dinero recibido).
+
 ### Alertas (aviso "Recibiste $X")
 
 Se usa **consulta periódica** (no SSE): cada 3 s con una pantalla de cobro abierta y cada 15 s
