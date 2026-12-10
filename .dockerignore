@@ -1,0 +1,14 @@
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+.git/
+.env
+backend/.env
+backend/tests/
+frontend/node_modules/
+node_modules/
+docs/
+.claude/
+rosas-eternas-docs/
+rosas-eternas-docs.zip

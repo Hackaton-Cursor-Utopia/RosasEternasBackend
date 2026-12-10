@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:16
+    container_name: rosas-eternas-db
+    environment:
+      POSTGRES_USER: rosas
+      POSTGRES_PASSWORD: rosas
+      POSTGRES_DB: rosas_eternas
+    ports:
+      - "5433:5432"
+    volumes:
+      - rosas_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rosas -d rosas_eternas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  rosas_db_data:
