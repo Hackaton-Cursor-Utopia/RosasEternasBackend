@@ -132,5 +132,6 @@ def serialize_shop_product(product) -> dict:
         "image_url": product.imageurl,
         "price": to_str(final_price(product)),
         "is_seasonal": product.estemporada,
+        "occasion": product.ocasion.clave if product.ocasion else None,
         "available": True,
     }

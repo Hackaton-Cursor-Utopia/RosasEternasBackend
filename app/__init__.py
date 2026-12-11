@@ -109,7 +109,11 @@ def register_spa(app: Flask) -> None:
         if not (dist / "index.html").is_file():
             raise NotFound("El frontend no está compilado todavía.")
         if path and (dist / path).is_file():
-            return send_from_directory(dist, path)
+            response = send_from_directory(dist, path)
+            if path.startswith("assets/"):
+                # Vite pone un hash en el nombre: el contenido nunca cambia.
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
         # El panel del equipo es otra entrada de Vite (igual que en su dev server).
         if path.rstrip("/") == "equipo" and (dist / "equipo.html").is_file():
             return send_from_directory(dist, "equipo.html")

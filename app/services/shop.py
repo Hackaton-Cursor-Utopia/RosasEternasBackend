@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import current_app
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
 from ..errors import AppError
 from ..extensions import db
@@ -20,7 +21,7 @@ from .sales import create_sale, full_load, hash_token
 def catalog_products(q: str | None = None, seasonal: bool | None = None) -> list[Producto]:
     from .customers import like_pattern
 
-    query = select(Producto).where(Producto.activo.is_(True), Producto.stock > 0)
+    query = select(Producto).options(joinedload(Producto.ocasion)).where(Producto.activo.is_(True), Producto.stock > 0)
     if q:
         query = query.where(Producto.nombreramo.ilike(like_pattern(q), escape="\\"))
     if seasonal is not None:

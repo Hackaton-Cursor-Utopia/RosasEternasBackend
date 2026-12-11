@@ -120,6 +120,19 @@ def test_spa_sirve_index_y_equipo(app, tmp_path, monkeypatch):
     assert client.get("/../../etc/passwd").data != b"root"
 
 
+def test_assets_con_hash_se_cachean_un_ano(app, tmp_path, monkeypatch):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-abc123.js").write_text("console.log(1)")
+    for name in ("index.html", "equipo.html", "sw.js", "manifest.webmanifest", "registerSW.js"):
+        (tmp_path / name).write_text("x")
+    monkeypatch.setenv("FRONTEND_DIST_DIR", str(tmp_path))
+    client = app.test_client()
+    assert client.get("/assets/index-abc123.js").headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    for url in ("/", "/equipo", "/index.html", "/sw.js", "/manifest.webmanifest", "/registerSW.js"):
+        assert client.get(url).headers["Cache-Control"] == "no-cache", url
+    assert client.get("/api/health").headers["Cache-Control"] == "no-store"
+
+
 def test_produccion_exige_secretos(monkeypatch):
     from app import config
 

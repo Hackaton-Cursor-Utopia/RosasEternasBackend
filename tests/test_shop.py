@@ -38,6 +38,22 @@ def test_catalogo_solo_activos_con_stock_y_sin_datos_internos(client, make_produ
     assert not {"stock", "price_net", "sku", "cost"} & set(items[0])
 
 
+def test_catalogo_incluye_la_clave_de_la_ocasion(app, client, make_product):
+    from app.models import CatalogoDescriptivo, CatalogoMaestro
+
+    with app.app_context():
+        item_id = db.session.scalar(
+            select(CatalogoDescriptivo.riddescriptivo)
+            .join(CatalogoMaestro, CatalogoMaestro.ridcatalogo == CatalogoDescriptivo.ridcatalogo)
+            .where(CatalogoMaestro.nombrecatalogo == "Ocasiones", CatalogoDescriptivo.clave == "san-valentin")
+        )
+    con = make_product(name="Con ocasión", ridocasion=item_id)
+    sin = make_product(name="Sin ocasión")
+    items = {i["id"]: i for i in client.get("/api/shop/products").get_json()["items"]}
+    assert items[con]["occasion"] == "san-valentin"
+    assert items[sin]["occasion"] is None
+
+
 def test_pedido_con_qr(app, client, make_product, fake_pey):
     response = _order(client, make_product(), expected_total="350.00")
     assert response.status_code == 201, response.get_json()
