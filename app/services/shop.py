@@ -29,6 +29,28 @@ def catalog_products(q: str | None = None, seasonal: bool | None = None) -> list
     return list(db.session.scalars(query.order_by(Producto.nombreramo, Producto.ridproducto)).all())
 
 
+def catalog_product(product_id: int) -> Producto | None:
+    """Un ramo visible en la tienda (mismas reglas que el catálogo), o None."""
+    return db.session.scalar(
+        select(Producto)
+        .options(joinedload(Producto.ocasion))
+        .where(Producto.ridproducto == product_id, Producto.activo.is_(True), Producto.stock > 0)
+    )
+
+
+def catalog_products_by_ids(ids: list[int]) -> list[Producto]:
+    """Los ramos visibles de `ids`, en el mismo orden (los no disponibles se omiten)."""
+    if not ids:
+        return []
+    rows = db.session.scalars(
+        select(Producto)
+        .options(joinedload(Producto.ocasion))
+        .where(Producto.ridproducto.in_(ids), Producto.activo.is_(True), Producto.stock > 0)
+    ).all()
+    by_id = {p.ridproducto: p for p in rows}
+    return [by_id[i] for i in ids if i in by_id]
+
+
 def check_plan(plan: str) -> None:
     if plan == "deposit" and not current_app.config["SHOP_ALLOW_DEPOSIT"]:
         raise AppError(

@@ -9,7 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Literal
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, Response, current_app, jsonify, request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..extensions import db, limiter
@@ -29,7 +29,7 @@ from ..schemas.sales import (
 )
 from ..services.idempotency import idempotent
 from ..security import is_authenticated, mask_phone
-from ..services import settings, shop
+from ..services import settings, share, shop
 from ..services.sales import deposit_preview, derived_status, get_order, quote_preview
 from ..timeutil import iso_z
 
@@ -93,6 +93,32 @@ def _payment_view(payment) -> dict | None:
 def products():
     items = shop.catalog_products(q=text_arg("q"), seasonal=bool_arg("seasonal"))
     return jsonify({"items": [serialize_shop_product(p) for p in items]})
+
+
+def _jpeg(data: bytes) -> Response:
+    response = Response(data, mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@bp.route("/api/shop/share/ramo/<int:product_id>.jpg", methods=["GET"])
+@limiter.limit("120 per minute")
+def share_ramo(product_id: int):
+    """Vista previa 1200x630 de un ramo (la piden los robots de WhatsApp, Facebook, etc.)."""
+    data = share.ramo_image(product_id) if product_id <= 2_147_483_647 else None
+    return _jpeg(data if data is not None else share.tienda_image())
+
+
+@bp.route("/api/shop/share/favoritos.jpg", methods=["GET"])
+@limiter.limit("120 per minute")
+def share_favoritos():
+    return _jpeg(share.favoritos_image(share.parse_ids(request.args.get("ramos"))))
+
+
+@bp.route("/api/shop/share/tienda.jpg", methods=["GET"])
+@limiter.limit("120 per minute")
+def share_tienda():
+    return _jpeg(share.tienda_image())
 
 
 @bp.route("/api/shop/quote", methods=["POST"])

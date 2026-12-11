@@ -6,7 +6,7 @@ import logging
 import os
 from pathlib import Path
 
-from flask import Flask, send_from_directory
+from flask import Flask, Response, request, send_from_directory
 from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -117,4 +117,33 @@ def register_spa(app: Flask) -> None:
         # El panel del equipo es otra entrada de Vite (igual que en su dev server).
         if path.rstrip("/") == "equipo" and (dist / "equipo.html").is_file():
             return send_from_directory(dist, "equipo.html")
-        return send_from_directory(dist, "index.html")
+        return _index_with_meta(dist / "index.html", path)
+
+
+_index_cache: dict[str, tuple[int, int, str]] = {}
+
+
+def _read_index(file: Path) -> str:
+    """index.html leído una vez; se vuelve a leer si cambia en disco (mtime/tamaño)."""
+    stat = file.stat()
+    cached = _index_cache.get(str(file))
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
+    text = file.read_text(encoding="utf-8")
+    _index_cache[str(file)] = (stat.st_mtime_ns, stat.st_size, text)
+    return text
+
+
+def _index_with_meta(file: Path, path: str) -> Response:
+    """index.html con los meta Open Graph de la página (los robots no ejecutan JS)."""
+    from .services import share
+
+    text = _read_index(file)
+    try:
+        meta = share.page_meta(path, request.args, share.origin_for(request))
+        text = share.inject_meta(text, meta)
+    except Exception:  # noqa: BLE001 - la vista previa nunca debe tumbar la tienda
+        logging.getLogger(__name__).exception("No se pudieron armar los meta de la vista previa")
+    response = Response(text, mimetype="text/html")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
