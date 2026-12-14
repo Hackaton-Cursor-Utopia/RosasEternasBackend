@@ -166,7 +166,7 @@ Producto (extracto):
 | `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
 | `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
 | `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
-| `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado}` | 200 Venta + `balance_charge` (ver abajo) | 404, 409 |
+| `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado, delivery_code?, skip_code_reason? (5-300)}` | 200 Venta + `balance_charge` (ver abajo) | 400 (`DELIVERY_CODE_REQUIRED`, `DELIVERY_CODE_INVALID`, `INVALID_TRANSITION` pickup a `envio`), 404, 409 (`INVALID_TRANSITION`) |
 | `POST /api/payments/:id/review` | S | `{decision: accept\|reject, note?}` | 200 `{sale, payment}` | 404, 409 |
 | `GET /api/sales/export.csv` | S | `?by=payment\|sale` y los mismos filtros de la lista (incluido `period`) | CSV UTF-8 con BOM | 400 |
 | `GET /api/payments/:id/print-data` | S | | 200 datos para imprimir el QR de un cobro pendiente (abajo) | 404, 409 |
@@ -392,8 +392,9 @@ pagar varias veces; **falta comprobarlo con $0.01 antes de imprimir** (pasos en 
 |---|---|---|---|---|
 | `GET /api/shop/products` | P (60/min) | `?q&seasonal` | 200 `{items:[{id,name,description,category,pieces,color,badge,image_url,price,is_seasonal,available}]}` (activos y con stock) | 429 |
 | `POST /api/shop/quote` | P (60/min) / S | `{items:[{product_id\|custom, qty, extras?}], delivery_type?: pickup\|delivery}`; con sesión también renglones `express` | 200 desglose (abajo). No crea nada ni valida stock | 400, 404, 429 |
-| `POST /api/shop/orders` | P (5/min, 20/h) | `{items:[{product_id\|custom, qty, extras?, dedication?}], customer:{name,phone}, delivery?, pay_method: qr\|push, payment_plan?, expected_total?, notes?}` | 201 `{order_token, folio, order_number, status_api, status_url, total, shipping_cost, payment}` | 400, 409, 429, 502, 503 |
-| `GET /api/shop/orders/:token` | P (60/min) | | 200 estado, **sin datos del cliente** | 404, 429 |
+| `GET /api/shop/slots` | P (60/min) | `?days=21` (1 a 60) `&made_to_order=0\|1` | 200 `{timezone, days:[{date, slots:[{start, end, label, available}]}]}` (ver "Horarios de entrega") | 400, 429 |
+| `POST /api/shop/orders` | P (5/min, 20/h) | `{items:[{product_id\|custom, qty, extras?, dedication?}], customer:{name,phone}, delivery:{type, scheduled_at (obligatorio), address?}, pay_method: qr\|push, payment_plan?, expected_total?, notes?}` | 201 `{order_token, folio, order_number, status_api, status_url, total, shipping_cost, payment}` | 400 (`VALIDATION_ERROR` sin horario, `SLOT_INVALID`), 409 (`SLOT_TAKEN`), 429, 502, 503 |
+| `GET /api/shop/orders/:token` | P (60/min) | | 200 estado, **sin datos del cliente**; incluye `scheduled_at`, `delivery_type` (`pickup`\|`delivery`) y `delivery_code` (4 dígitos, solo si ya pagó algo y no está cancelado; si no, `null`) | 404, 429 |
 | `POST /api/shop/orders/:token/payments` | P (5/min, 20/h) | `{pay_method}` (solo sin cobro vigente) | 201 `{payment}` | 404, 409, 429 |
 
 ```json
@@ -438,8 +439,8 @@ Funciona sin cambiar el front, salvo el login (sección 4).
 | Método y ruta | Auth | Cuerpo | Respuesta | Errores |
 |---|---|---|---|---|
 | `GET /api/pedidos` | S | `?limit&offset` | 200 arreglo `PedidoGuardado`. Los pedidos de la tienda aparecen hasta que tienen algún pago | 401 |
-| `POST /api/pedidos` | P (5/min, 20/h) / S | `PedidoGuardado`; opcionales `productoId`, `cantidad`, `extras` (claves) | 201 `PedidoGuardado` con montos del servidor | 400, 404, 409, 429 |
-| `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado}` | 200 `{ok, pedido, cobroSaldo}` (ver abajo) | 404, 409 |
+| `POST /api/pedidos` | P (5/min, 20/h) / S | `PedidoGuardado`; opcionales `productoId`, `cantidad`, `extras` (claves), `fechaEntrega` (ISO con zona; inicio del bloque; obligatorio sin sesión) | 201 `PedidoGuardado` con montos del servidor | 400, 404, 409, 429 |
+| `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado, codigoEntrega?, sinCodigoMotivo? (5-300)}` | 200 `{ok, pedido, cobroSaldo}` (ver abajo) | 400 (`DELIVERY_CODE_REQUIRED`, `DELIVERY_CODE_INVALID`, `INVALID_TRANSITION` si se recoge y pasa a `envio`), 404, 409 (`INVALID_TRANSITION`) |
 | `POST /api/pedidos/:folio/liquidar` | S | `{metodo?: efectivo\|transferencia, nota?}` | 200 `{ok, paymentId, pedido}`. **Registra un pago manual** por el saldo (no es CoDi) | 404, 409 |
 | `POST /api/pagos/solicitar-codi` | P (5/min, 30/h) / S | `{folio, telefono, monto?}` (sin sesión el teléfono debe ser el del pedido y `monto` se ignora) | 200 `{ok, mensaje, estatus:"SOLICITUD_ENVIADA", pushId, paymentId, montoCobrado, expiresAt}` | 400, 404, 409, 429, 502, 503 |
 | `POST /api/pagos/solicitar-qr` | S | `{folio, monto?}` de un pedido **ya registrado** | 200 `{ok, folio, qrString, codiQrId, paymentId, montoCobrado, montoOriginal, expiresAt}` | 400, 404, 409, 502, 503 |
@@ -531,3 +532,57 @@ Solo se intenta al cambiar a `entregado` (no si ya lo estaba). Otros canales o p
 
 - `/api/pedidos/:folio/estado` agrega `"cobroSaldo": null | {"enviado": bool, "monto": number, "mensaje": string}`.
 - `/api/sales/:id/status` agrega `"balance_charge": null | {"sent": bool, "amount": "0.18", "message": string}`.
+
+### Horarios de entrega (un pedido por bloque)
+
+Bloques en hora de CDMX, por configuración: `DELIVERY_SLOTS="10:00-13:00,13:00-16:00,16:00-19:00"`,
+`DELIVERY_WEEKDAYS="0,1,2,3,4,5"` (lunes=0; domingo cerrado), `DELIVERY_MIN_HOURS=3`,
+`DELIVERY_MADE_TO_ORDER_DAYS=2`, `DELIVERY_HOLD_MINUTES=30`.
+
+`GET /api/shop/slots?days=21&made_to_order=0|1` (público):
+
+```json
+{"timezone": "America/Mexico_City",
+ "days": [{"date": "2026-12-15", "slots": [
+   {"start": "2026-12-15T10:00:00-06:00", "end": "2026-12-15T13:00:00-06:00", "label": "10:00 – 13:00", "available": true}]}]}
+```
+
+Empieza hoy (CDMX) y cubre `days` días naturales. Los días cerrados se omiten; con `made_to_order=1` también
+los días anteriores a hoy + 2. Un bloque pasado o demasiado pronto sale con `available: false` (existencia:
+debe empezar al menos 3 h después de ahora). Nunca dice quién apartó un bloque.
+
+Un bloque está ocupado si algún pedido tiene `fechaentregaprogramada` dentro de él, no está cancelado y no es un
+pedido de la tienda sin ningún pago con más de 30 min de creado (ese pedido aparta el horario mientras se paga).
+Cada bloque admite un solo pedido, a domicilio o para recoger.
+
+Validación de `delivery.scheduled_at` (se compara el instante; cualquier zona sirve):
+
+| Quién | Regla | Error |
+|---|---|---|
+| Tienda (`POST /api/shop/orders`, `POST /api/pedidos` sin sesión) | Obligatorio | 400 `VALIDATION_ERROR` "Elige la fecha y el horario de entrega." |
+| Tienda | Debe ser el inicio de un bloque de un día abierto, con la anticipación de existencia (3 h) o bajo pedido (hoy + 2 días; si algún renglón es un ramo personalizado) | 400 `SLOT_INVALID` |
+| Panel (`POST /api/sales`, `POST /api/pedidos` con sesión) | Opcional; si viene, inicio de un bloque de un día abierto y en el futuro (sin anticipación mínima) | 400 `SLOT_INVALID` |
+| Ambos | Bloque libre | 409 `SLOT_TAKEN` "Ese horario ya no está disponible. Elige otro." |
+
+### Código de entrega
+
+Código de 4 dígitos por pedido (HMAC-SHA256 de `SECRET_KEY` y el id del pedido; no se guarda). El cliente lo ve en
+`GET /api/shop/orders/:token` (`delivery_code`) cuando ya pagó algo; nunca aparece en respuestas del panel.
+Marcar `entregado` un pedido de la tienda exige `codigoEntrega` / `delivery_code` correcto, o un motivo
+(`sinCodigoMotivo` / `skip_code_reason`, 5 a 300 caracteres) que se agrega a la nota interna como
+"Entregado sin código: <motivo>". Sin ninguno: 400 `DELIVERY_CODE_REQUIRED` ("Pide al cliente su código de
+entrega."); código equivocado: 400 `DELIVERY_CODE_INVALID` ("El código de entrega no coincide."). Los pedidos de
+mostrador/express no piden código.
+
+Reglas de estado: `entregado` es final (cambiar el estado o cancelar un pedido entregado: 409
+`INVALID_TRANSITION`, "El pedido ya se entregó; ya no cambia de estado."); un pedido sin envío no pasa a `envio`
+(400 `INVALID_TRANSITION`). Ambos PATCH de estado tienen límite de 60 por minuto.
+
+### `PedidoGuardado`: claves nuevas (GET /api/pedidos, PATCH estado)
+
+`canal` (`tienda`\|`mostrador`\|`express`), `entregaProgramada` (ISO UTC o `null`), `requiereCodigoEntrega`
+(tienda sin entregar ni cancelar), `direccionDetalle` (`null` si se recoge, o `{calle, interior, colonia, alcaldia, cp,
+referencias, recibe, telRecibe}`) y `lineas`: un objeto por renglón `{nombre, cantidad, piezas, precioUnitario, total,
+personalizado, colorRosas, colorRosas2, colorPapel, colorPapel2, colorMono, extras: [string], imagenUrl}` (los
+colores salen del texto del renglón, donde "A + B (Bicolor)" se separa en color y color2, o del catálogo del ramo
+personalizado; `null` si no se conocen).

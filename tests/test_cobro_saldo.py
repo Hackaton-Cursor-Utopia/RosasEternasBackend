@@ -14,7 +14,7 @@ from sqlalchemy import update
 from app.extensions import db
 from app.integrations import pey_client
 from app.models import Pedido
-from conftest import deposit_body, qr_event
+from conftest import deposit_body, next_slot, qr_event
 
 ORDERS = "/api/shop/orders"
 CUSTOMER = {"name": "Ana López", "phone": "5598765432"}
@@ -34,6 +34,7 @@ def _shop_deposit(client, send_webhook, fake_pey, make_product, *, plan="deposit
             "customer": CUSTOMER,
             "payment_plan": plan,
             "acepta_privacidad": True,
+            "delivery": {"type": "pickup", "scheduled_at": next_slot()},
         },
     )
     assert response.status_code == 201, response.get_json()
@@ -41,6 +42,11 @@ def _shop_deposit(client, send_webhook, fake_pey, make_product, *, plan="deposit
     paid = Decimal(body["payment"]["amount"])
     send_webhook(qr_event(amount=paid, tx=f"01TX{plan}", qr_id=fake_pey.qr_calls[-1]["id"]))
     return body
+
+
+def _code(client, body) -> str:
+    """El código que ve el cliente en su página de estado una vez que pagó."""
+    return client.get(f"{ORDERS}/{body['order_token']}").get_json()["delivery_code"]
 
 
 def test_anticipo_permitido_por_omision():
@@ -68,7 +74,7 @@ def test_entregar_pedido_con_anticipo_manda_push_del_saldo(
     client, admin, send_webhook, fake_pey, make_product, deposit_config
 ):
     body = _shop_deposit(client, send_webhook, fake_pey, make_product)
-    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado"})
+    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado", "codigoEntrega": _code(client, body)})
     assert response.status_code == 200
     charge = response.get_json()["cobroSaldo"]
     assert charge["enviado"] is True and charge["monto"] == 175
@@ -76,27 +82,27 @@ def test_entregar_pedido_con_anticipo_manda_push_del_saldo(
     assert len(fake_pey.push_calls) == 1
     push = fake_pey.push_calls[0]
     assert push["amount"] == Decimal("175.00") and push["phone"] == CUSTOMER["phone"]
-    # Repetir el mismo estado no manda otro cobro.
-    again = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado"})
-    assert again.get_json()["cobroSaldo"] is None and len(fake_pey.push_calls) == 1
+    # Entregado es final: repetirlo no manda otro cobro.
+    again = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado", "codigoEntrega": _code(client, body)})
+    assert again.status_code == 409 and len(fake_pey.push_calls) == 1
 
 
 def test_api_sales_status_informa_balance_charge(
     app, client, admin, send_webhook, fake_pey, make_product, deposit_config
 ):
     body = _shop_deposit(client, send_webhook, fake_pey, make_product)
-    response = admin.patch(f"/api/sales/{body['order_number']}/status", json={"status": "entregado"})
+    response = admin.patch(f"/api/sales/{body['order_number']}/status", json={"status": "entregado", "delivery_code": _code(client, body)})
     assert response.status_code == 200
     data = response.get_json()
     assert data["order_status"] == "Entregado" and data["id"] == body["order_number"]
     assert data["balance_charge"]["sent"] is True and data["balance_charge"]["amount"] == "175.00"
     other = admin.patch(f"/api/sales/{body['order_number']}/status", json={"status": "listo"})
-    assert other.get_json()["balance_charge"] is None
+    assert other.status_code == 409 and other.get_json()["code"] == "INVALID_TRANSITION"
 
 
 def test_sin_push_si_ya_esta_pagado(client, admin, send_webhook, fake_pey, make_product, deposit_config):
     body = _shop_deposit(client, send_webhook, fake_pey, make_product, plan="full")
-    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado"})
+    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado", "codigoEntrega": _code(client, body)})
     assert response.get_json()["cobroSaldo"] is None and fake_pey.push_calls == []
 
 
@@ -116,7 +122,7 @@ def test_si_el_cobro_falla_la_entrega_queda(
 ):
     body = _shop_deposit(client, send_webhook, fake_pey, make_product)
     fake_pey.fail_create = pey_client.PeyError("pey caído", status=503, retriable=True)
-    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado"})
+    response = admin.patch(f"/api/pedidos/{body['folio']}/estado", json={"estado": "entregado", "codigoEntrega": _code(client, body)})
     assert response.status_code == 200
     data = response.get_json()
     assert data["cobroSaldo"]["enviado"] is False and data["cobroSaldo"]["monto"] == 175

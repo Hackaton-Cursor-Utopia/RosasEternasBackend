@@ -31,7 +31,7 @@ from app.services.customers import get_or_create_by_phone
 from app.services.payments import apply_payment_received
 from app.timeutil import utcnow
 
-from conftest import ADMIN_PASSWORD, deposit_body, qr_event, signed_headers
+from conftest import ADMIN_PASSWORD, deposit_body, next_slot, qr_event, signed_headers
 
 OWNER = {"name": "Dueña Secreta Ramírez", "phone": "5598765432", "email": "secreto@example.com"}
 
@@ -55,6 +55,7 @@ def _web_order(**changes) -> dict:
         "productoNombre": "Ramo Café Toffee",
         "entrega": "recoger",
         "modalidad": "completo",
+        "fechaEntrega": next_slot(),
     }
     body.update(changes)
     return body
@@ -104,6 +105,7 @@ def test_estado_de_la_tienda_no_revela_el_nombre(app, client, make_product, fake
             "items": [{"product_id": make_product()}],
             "customer": {"name": "Intruso", "phone": phone},
             "acepta_privacidad": True,
+            "delivery": {"type": "pickup", "scheduled_at": next_slot()},
         },
     )
     assert created.status_code == 201
@@ -338,6 +340,7 @@ def test_doble_envio_en_la_tienda(app, client, make_product, fake_pey):
         "customer": {"name": "Ana", "phone": "5598765432"},
         "pay_method": "push",
         "acepta_privacidad": True,
+        "delivery": {"type": "pickup", "scheduled_at": next_slot()},
     }
     assert client.post("/api/shop/orders", json=body).status_code == 201
     again = client.post("/api/shop/orders", json=body)
@@ -628,7 +631,7 @@ def test_ventas_con_renglones_distintos_no_son_doble_envio(app, admin, make_prod
     "change",
     [
         {"notes": "Entregar por la tarde"},
-        {"delivery": {"type": "pickup", "scheduled_at": "2026-12-05T18:00:00Z"}},
+        {"delivery": {"type": "pickup", "branch_name": "Otra sucursal"}},
         {"contact_origin": "WhatsApp"},
         {"channel": "express"},
     ],
@@ -650,6 +653,7 @@ def test_un_pedido_web_no_es_doble_envio_del_punto_de_venta(app, admin, client, 
             "customer": body["customer"],
             "pay_method": "push",
             "acepta_privacidad": True,
+            "delivery": {"type": "pickup", "scheduled_at": next_slot()},
         },
     )
     assert web.status_code == 201
@@ -704,6 +708,7 @@ def test_la_tienda_no_muestra_un_cobro_que_ya_no_cabe(app, admin, client, make_p
             "items": [{"product_id": make_product()}],
             "customer": {"name": "Ana", "phone": "5598765432"},
             "acepta_privacidad": True,
+            "delivery": {"type": "pickup", "scheduled_at": next_slot()},
         },
     ).get_json()  # total $350
     url = f"/api/sales/{created['order_number']}/payments"

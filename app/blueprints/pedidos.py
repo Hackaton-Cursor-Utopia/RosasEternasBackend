@@ -140,6 +140,8 @@ def _sale_input(data: LegacyOrderIn, *, admin: bool) -> SaleCreateIn:
         delivery = {"type": "delivery", "address": parse_address(data.direccion)}
     else:
         delivery = {"type": "pickup", "branch_name": data.sucursalNombre}
+    if data.fechaEntrega:
+        delivery["scheduled_at"] = data.fechaEntrega
     body = {
         "payment_plan": "deposit" if data.modalidad == "anticipo" else "full",
         "items": [_item(data)],
@@ -199,11 +201,17 @@ def post_pedido():
 
 
 @bp.route("/api/pedidos/<folio>/estado", methods=["PATCH"])
+@limiter.limit("60 per minute")
 @login_required
 def patch_estado(folio: str):
     data = parse_body(LegacyStatusIn)
     order_id = _require_order(folio).ridpedido
-    _, charge = set_order_status_and_charge_balance(order_id, _STATUS[data.estado])
+    _, charge = set_order_status_and_charge_balance(
+        order_id,
+        _STATUS[data.estado],
+        delivery_code=data.codigoEntrega,
+        skip_code_reason=data.sinCodigoMotivo,
+    )
     balance_charge = (
         None
         if charge is None

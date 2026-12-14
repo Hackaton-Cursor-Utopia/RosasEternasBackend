@@ -13,7 +13,7 @@ from app.integrations.pey_client import PeyError
 from app.models import Pago, Pedido, Producto
 from app.timeutil import utcnow
 
-from conftest import qr_event
+from conftest import next_slot, qr_event
 
 
 def checkout(folio="DE-261201-7K3Q", **changes) -> dict:
@@ -24,7 +24,7 @@ def checkout(folio="DE-261201-7K3Q", **changes) -> dict:
         "entrega": "recoger", "direccion": "Av. Té 950, Col. Granjas México, Iztacalco, C.P. 08400",
         "sucursalNombre": "Local Dulce Eternidad (UPIICSA)", "modalidad": "completo",
         "total": 1, "pagadoHoy": 1, "saldoRestante": 0, "estado": "entregado", "referencia": "HBE-X",
-        "estadoPago": "pagado",
+        "estadoPago": "pagado", "fechaEntrega": next_slot(),
     }
     body.update(changes)
     return body
@@ -136,7 +136,7 @@ def test_listado_solo_con_sesion(client, admin, make_product):
 
 def test_cambiar_estado(admin, make_product):
     make_product()
-    admin.post("/api/pedidos", json=express())
+    admin.post("/api/pedidos", json=express(entrega="envio", direccion="Amsterdam 88, Col. Condesa, C.P. 06100"))
     response = admin.patch("/api/pedidos/de-ex-1234/estado", json={"estado": "envio"})
     assert response.get_json()["pedido"]["estado"] == "envio"
     assert admin.patch("/api/pedidos/DE-NADA/estado", json={"estado": "listo"}).status_code == 404

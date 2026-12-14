@@ -180,6 +180,9 @@ class ReviewIn(_In):
 
 class SaleStatusIn(_In):
     status: Literal["pendiente", "taller", "listo", "envio", "entregado"]
+    # Entregar un pedido de la tienda: el código del cliente o el motivo para omitirlo.
+    delivery_code: str | None = Field(default=None, max_length=10)
+    skip_code_reason: str | None = Field(default=None, min_length=5, max_length=300)
 
 
 class PrintableQrIn(_In):

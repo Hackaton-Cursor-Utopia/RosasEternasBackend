@@ -396,3 +396,43 @@ def deposit_body(percent: int = 30, phone: str = "5512345678") -> dict:
         "deposit": {"type": "percent", "value": percent},
         "customer": {"name": "Laura Pérez", "phone": phone},
     }
+
+
+def free_slot(client, *, made_to_order: bool = False, index: int = 0) -> str:
+    """Inicio (ISO) del primer bloque de entrega libre; `index` salta bloques libres."""
+    days = client.get(f"/api/shop/slots?days=60&made_to_order={int(made_to_order)}").get_json()["days"]
+    free = [s["start"] for d in days for s in d["slots"] if s["available"]]
+    return free[index]
+
+
+def with_slot(client, body: dict, *, index: int = 0) -> dict:
+    """Copia de `body` de la tienda con un horario de entrega libre (sin pisar uno ya puesto)."""
+    body = dict(body)
+    delivery = dict(body.get("delivery") or {"type": "pickup"})
+    if not delivery.get("scheduled_at"):
+        custom = any("custom" in item for item in body.get("items", []))
+        delivery["scheduled_at"] = free_slot(client, made_to_order=custom, index=index)
+    body["delivery"] = delivery
+    return body
+
+
+_slot_counter = {"n": 0}
+
+
+def next_slot() -> str:
+    """Un bloque de entrega válido (lunes a sábado, 10-13 / 13-16 / 16-19 CDMX) a >= 3 días,
+    distinto en cada llamada. Sin cliente HTTP: sirve para armar cuerpos de petición."""
+    from datetime import date, datetime, timedelta
+
+    from app.timeutil import LOCAL_TZ, utcnow
+
+    index = _slot_counter["n"]
+    _slot_counter["n"] += 1
+    day = utcnow().astimezone(LOCAL_TZ).date() + timedelta(days=3)
+    hours = (10, 13, 16)
+    while True:
+        if day.weekday() != 6:
+            if index < len(hours):
+                return datetime(day.year, day.month, day.day, hours[index], tzinfo=LOCAL_TZ).isoformat()
+            index -= len(hours)
+        day += timedelta(days=1)

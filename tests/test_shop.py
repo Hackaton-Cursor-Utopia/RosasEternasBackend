@@ -12,6 +12,7 @@ from app.extensions import db, limiter
 from app.models import Pago, Pedido, Sujeto
 from app.services.customers import get_or_create_by_phone
 from app.timeutil import utcnow
+from conftest import with_slot
 
 ORDERS = "/api/shop/orders"
 CUSTOMER = {"name": "Ana López", "phone": "5598765432"}
@@ -24,7 +25,7 @@ def _order(client, product_id, **body):
         "acepta_privacidad": True,
     }
     payload.update(body)
-    return client.post(ORDERS, json=payload)
+    return client.post(ORDERS, json=with_slot(client, payload))
 
 
 def _count(app, model) -> int:
@@ -229,12 +230,12 @@ def test_tope_diario_de_push_por_ip(app, client, make_product, fake_pey):
         body = {"items": [{"product_id": product_id, "qty": 1}],
                 "customer": {"name": "Ana", "phone": f"559876543{number}"}, "pay_method": "push",
                 "acepta_privacidad": True}
-        assert client.post(ORDERS, json=body).status_code == 201
+        assert client.post(ORDERS, json=with_slot(client, body)).status_code == 201
         limiter.reset()
     body = {"items": [{"product_id": product_id, "qty": 1}],
             "customer": {"name": "Ana", "phone": "5598765439"}, "pay_method": "push",
             "acepta_privacidad": True}
-    response = client.post(ORDERS, json=body)
+    response = client.post(ORDERS, json=with_slot(client, body))
     assert response.status_code == 429 and "conexión" in response.get_json()["error"]
     assert len(fake_pey.push_calls) == 2
     with app.app_context():  # nunca se guarda la IP en claro
@@ -265,7 +266,7 @@ def test_el_panel_conserva_su_limite_de_push(app, admin, make_product, fake_pey)
 def test_ramo_personalizado_con_extras_envio_y_dedicatoria(admin, client, fake_pey):
     response = client.post(
         ORDERS,
-        json={
+        json=with_slot(client, {
             "items": [{
                 "custom": {"roses": 12, "paper": "marfil"}, "extras": [{"clave": "perlas"}],
                 "dedication": {"to": "Eva", "from": "Leo", "message": "Hola"},
@@ -274,7 +275,7 @@ def test_ramo_personalizado_con_extras_envio_y_dedicatoria(admin, client, fake_p
             "delivery": {"type": "delivery", "address": {
                 "street": "Amsterdam 88", "neighborhood": "Condesa", "postal_code": "06100"}},
             "acepta_privacidad": True,
-        },
+        }),
     )
     assert response.status_code == 201, response.get_json()
     assert response.get_json()["total"] == "642.00"
@@ -376,7 +377,7 @@ def test_pedido_sin_aceptar_privacidad_400(app, client, make_product, fake_pey, 
     body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": CUSTOMER}
     if valor is not None:
         body["acepta_privacidad"] = valor
-    response = client.post(ORDERS, json=body)
+    response = client.post(ORDERS, json=with_slot(client, body))
     assert response.status_code == 400, response.get_json()
     data = response.get_json()
     assert "aviso de privacidad" in data["error"] and data["code"] == "VALIDATION_ERROR"

@@ -11,7 +11,7 @@ from app.extensions import db
 from app.models import Pago, Pedido, Producto
 from app.timeutil import local_day_start, to_local, utcnow
 
-from conftest import deposit_body, paid_transaction, qr_event
+from conftest import deposit_body, next_slot, paid_transaction, qr_event
 
 URL = "/api/dashboard"
 
@@ -85,15 +85,17 @@ def test_semana_y_mes_dejan_fuera_lo_anterior(app, admin, new_sale):
     assert recent["sale"]["id"] != old["sale"]["id"]
 
 
-def test_pedidos_por_estado_y_entregas(admin, new_sale):
-    soon = (utcnow() + timedelta(days=2)).replace(microsecond=0)
+def test_pedidos_por_estado_y_entregas(app, admin, new_sale):
     past = utcnow() - timedelta(days=3)
     ids = []
-    for when, name in ((soon, "Ana"), (past, "Beto"), (None, "Cleo")):
+    for when, name in ((True, "Ana"), (False, "Beto"), (None, "Cleo")):
         body = {"customer": {"name": name, "phone": f"55{len(ids)}1234567"}}
         if when is not None:
-            body["delivery"] = {"type": "pickup", "scheduled_at": when.isoformat().replace("+00:00", "Z")}
+            body["delivery"] = {"type": "pickup", "scheduled_at": next_slot()}
         ids.append(new_sale(method="manual", **body)["sale"]["id"])
+    with app.app_context():  # el panel no admite horarios pasados: Beto se atrasó después
+        db.session.execute(update(Pedido).where(Pedido.ridpedido == ids[1]).values(fechaentregaprogramada=past))
+        db.session.commit()
     assert admin.patch(f"/api/sales/{ids[0]}/status", json={"status": "taller"}).status_code == 200
     assert admin.patch(f"/api/sales/{ids[2]}/status", json={"status": "entregado"}).status_code == 200
 

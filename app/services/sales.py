@@ -31,7 +31,7 @@ from ..models import (
 )
 from ..money import ZERO, D, positive_money, quantize2, to_str
 from ..timeutil import local_day_range, to_local, utcnow
-from . import catalog, customers, push_attempts, settings
+from . import catalog, customers, delivery as delivery_slots, push_attempts, settings
 from .alerts import PAYMENT_REVIEW, create_alert
 from .charges import charge_and_commit, create_charge
 from .ledger import append_note, lock_order, order_payments, recompute_order
@@ -468,6 +468,13 @@ def _create_sale(data, *, channel, origin, overwrite_customer, folio) -> CreateS
         if repeated:
             raise _DoubleSubmit(*repeated)
 
+    # Horario de entrega: la tienda lo exige; el panel lo admite opcional.
+    delivery_slots.check_slot(
+        delivery.scheduled_at if delivery else None,
+        shop=channel == "TiendaWeb",
+        made_to_order=any(not line.from_stock for line in calculated.lines),
+    )
+
     branch = None
     if not ship:
         branch = resolve_branch((delivery.branch_id or delivery.branch_name) if delivery else None)
@@ -735,6 +742,8 @@ def cancel_sale(order_id: int, *, reason: str, restock: bool | None = None) -> P
             raise AppError("Venta no encontrada.", code="NOT_FOUND")
         if order.estadopedido == "Cancelado":
             raise AppError("La venta ya está cancelada.", code="INVALID_TRANSITION")
+        if order.estadopedido == "Entregado":
+            raise AppError(DELIVERED_MESSAGE, code="INVALID_TRANSITION")
         if restock is None:
             restock = current_app.config["RESTOCK_ON_CANCEL"] and order.estadopedido != "Entregado"
 
@@ -755,13 +764,44 @@ def cancel_sale(order_id: int, *, reason: str, restock: bool | None = None) -> P
     return order
 
 
-def set_order_status(order_id: int, status: str) -> Pedido:
-    """Estado operativo del taller (no cambia nada de dinero)."""
+DELIVERED_MESSAGE = "El pedido ya se entregó; ya no cambia de estado."
+
+
+def _check_delivery_proof(order: Pedido, *, code: str | None, skip_reason: str | None) -> None:
+    """Un pedido de la tienda solo se entrega con el código del cliente o con un motivo."""
+    if order.canal != "TiendaWeb":
+        return
+    reason = (skip_reason or "").strip()
+    if code and delivery_slots.code_matches(order.ridpedido, code):
+        return
+    if reason:
+        order.notainterna = append_note(order.notainterna, f"Entregado sin código: {reason}")
+        return
+    if code:
+        raise AppError("El código de entrega no coincide.", code="DELIVERY_CODE_INVALID")
+    raise AppError("Pide al cliente su código de entrega.", code="DELIVERY_CODE_REQUIRED")
+
+
+def set_order_status(
+    order_id: int, status: str, *, delivery_code: str | None = None, skip_code_reason: str | None = None
+) -> Pedido:
+    """Estado operativo del taller (no cambia nada de dinero).
+
+    "Entregado" es final; un pedido que se recoge no va en ruta; entregar un pedido de
+    la tienda pide el código de entrega (o un motivo para omitirlo)."""
     order = lock_order(order_id)
     if order is None:
         raise AppError("Venta no encontrada.", code="NOT_FOUND")
     if order.estadopedido == "Cancelado":
         raise AppError("La venta está cancelada.", code="INVALID_TRANSITION")
+    if order.estadopedido == "Entregado":
+        raise AppError(DELIVERED_MESSAGE, code="INVALID_TRANSITION")
+    if status == "EnRuta" and order.envio is None:
+        raise AppError(
+            "Un pedido que se recoge en el local no va en ruta.", code="INVALID_TRANSITION", status=400
+        )
+    if status == "Entregado":
+        _check_delivery_proof(order, code=delivery_code, skip_reason=skip_code_reason)
     order.estadopedido = status
     if order.envio is not None:
         order.envio.estadoenvio = {"EnRuta": "EnRuta", "Entregado": "Entregado"}.get(status, "Pendiente")
@@ -789,13 +829,25 @@ def _balance_charge_phone(order: Pedido) -> str | None:
     return customers.normalize_phone(customer.telefono)
 
 
-def set_order_status_and_charge_balance(order_id: int, status: str) -> tuple[Pedido, BalanceCharge | None]:
+def set_order_status_and_charge_balance(
+    order_id: int,
+    status: str,
+    *,
+    delivery_code: str | None = None,
+    skip_code_reason: str | None = None,
+) -> tuple[Pedido, BalanceCharge | None]:
     """Cambia el estado y, si un pedido de la tienda pasa a Entregado con saldo, le
     manda al cliente una notificación push de CoDi por el saldo (el cliente tiene que
     aceptarla en su banco). El cambio de estado ya está confirmado: si el cobro falla
     se informa, pero no se deshace nada."""
     previous = db.session.scalar(select(Pedido.estadopedido).where(Pedido.ridpedido == order_id))
-    order = set_order_status(order_id, status)
+    try:
+        order = set_order_status(
+            order_id, status, delivery_code=delivery_code, skip_code_reason=skip_code_reason
+        )
+    except Exception:
+        db.session.rollback()  # suelta el candado del pedido
+        raise
     if status != "Entregado" or previous == "Entregado":
         return order, None
     phone = _balance_charge_phone(order)

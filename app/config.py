@@ -110,6 +110,13 @@ class Config:
     # Definitivo (José, 3 dic 2026): pagos en efectivo o transferencia.
     ALLOW_MANUAL_PAYMENTS = _env_bool("ALLOW_MANUAL_PAYMENTS", True)
 
+    # --- Horarios de entrega (un pedido por bloque; hora local de CDMX) ---
+    DELIVERY_SLOTS = _env("DELIVERY_SLOTS", "10:00-13:00,13:00-16:00,16:00-19:00")
+    DELIVERY_WEEKDAYS = _env("DELIVERY_WEEKDAYS", "0,1,2,3,4,5")  # lunes=0; domingo cerrado
+    DELIVERY_MIN_HOURS = _env_int("DELIVERY_MIN_HOURS", 3)  # existencia: el bloque empieza >= ahora + 3 h
+    DELIVERY_MADE_TO_ORDER_DAYS = _env_int("DELIVERY_MADE_TO_ORDER_DAYS", 2)  # bajo pedido: hoy + 2 días
+    DELIVERY_HOLD_MINUTES = _env_int("DELIVERY_HOLD_MINUTES", 30)  # un pedido sin pagar aparta su bloque
+
     # --- Conciliación ---
     SCHEDULER_ENABLED = _env_bool("SCHEDULER_ENABLED", False)
     RECONCILE_EVERY_MIN = _env_int("RECONCILE_EVERY_MIN", 3)
@@ -163,6 +170,11 @@ class TestConfig(Config):
     SHOP_ALLOW_PUSH = True
     SHOP_PUSH_PER_PHONE_DAILY = 3
     SHOP_PUSH_PER_IP_DAILY = 10
+    DELIVERY_SLOTS = "10:00-13:00,13:00-16:00,16:00-19:00"
+    DELIVERY_WEEKDAYS = "0,1,2,3,4,5"
+    DELIVERY_MIN_HOURS = 3
+    DELIVERY_MADE_TO_ORDER_DAYS = 2
+    DELIVERY_HOLD_MINUTES = 30
     SCHEDULER_ENABLED = False
     R2_ACCOUNT_ID = "test-r2-account"
     R2_ACCESS_KEY_ID = "test-r2-access-key"

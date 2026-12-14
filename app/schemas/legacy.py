@@ -10,10 +10,12 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..money import ZERO, to_number
+from ..extensions import db
+from ..models import CatalogoDescriptivo
+from ..money import ZERO, quantize2, to_number
 from ..services import customers
 from ..services.shop import next_amount
-from ..timeutil import fecha_corta, to_local
+from ..timeutil import fecha_corta, iso_z, to_local
 
 
 class LegacyOrderIn(BaseModel):
@@ -41,10 +43,13 @@ class LegacyOrderIn(BaseModel):
     dedicatoriaPara: str | None = Field(default=None, max_length=100)
     dedicatoriaDe: str | None = Field(default=None, max_length=100)
     dedicatoriaMensaje: str | None = Field(default=None, max_length=1000)
+    fechaEntrega: str | None = Field(default=None, max_length=40)  # ISO 8601 con zona: inicio del bloque
 
 
 class LegacyStatusIn(BaseModel):
     estado: str = Field(pattern="^(taller|listo|envio|entregado)$")
+    codigoEntrega: str | None = Field(default=None, max_length=10)
+    sinCodigoMotivo: str | None = Field(default=None, min_length=5, max_length=300)
 
 
 class LegacySettleIn(BaseModel):
@@ -135,6 +140,70 @@ def public_contact(data: LegacyOrderIn) -> dict:
     }
 
 
+_CANALES = {"TiendaWeb": "tienda", "PuntoVenta": "mostrador", "Express": "express"}
+_BICOLOR = re.compile(r"\s*\(bicolor\)\s*$", re.IGNORECASE)
+
+
+def _split_bicolor(text: str | None) -> tuple[str | None, str | None]:
+    """"Rojo + Blanco (Bicolor)" -> ("Rojo", "Blanco")."""
+    if not text:
+        return None, None
+    first, _, second = _BICOLOR.sub("", text).partition(" + ")
+    return first.strip() or None, second.strip() or None
+
+
+def _catalog_name(item_id: int | None) -> str | None:
+    item = db.session.get(CatalogoDescriptivo, item_id) if item_id else None
+    return item.nombreitem if item else None
+
+
+def _line(detail) -> dict:
+    custom = detail.personalizacion
+    colors = _colors_from_description(detail.descripcion)
+    rose_1, rose_2 = _split_bicolor(colors.get("colorRosas"))
+    paper_1, paper_2 = _split_bicolor(colors.get("colorPapel"))
+    ribbon = colors.get("colorMono")
+    pieces = None
+    if custom is not None:
+        pieces = custom.cantidadrosas
+        rose_1 = rose_1 or _catalog_name(custom.ridatributorosa)
+        paper_1 = paper_1 or _catalog_name(custom.ridatributopapel)
+        ribbon = ribbon or _catalog_name(custom.ridatributoliston)
+    elif detail.producto is not None:
+        pieces = detail.producto.cantidadrosas or None
+    unit = quantize2(detail.total / detail.cantidad) if detail.cantidad else detail.total
+    return {
+        "nombre": detail.nombreproducto,
+        "cantidad": detail.cantidad,
+        "piezas": pieces,
+        "precioUnitario": to_number(unit),
+        "total": to_number(detail.total),
+        "personalizado": custom is not None,
+        "colorRosas": rose_1,
+        "colorRosas2": rose_2,
+        "colorPapel": paper_1,
+        "colorPapel2": paper_2,
+        "colorMono": ribbon,
+        "extras": [e.item.nombreitem for e in detail.extras],
+        "imagenUrl": detail.producto.imageurl if detail.producto is not None else None,
+    }
+
+
+def _address_detail(envio) -> dict | None:
+    if envio is None:
+        return None
+    return {
+        "calle": envio.callenumero,
+        "interior": envio.interior,
+        "colonia": envio.colonia,
+        "alcaldia": envio.alcaldia,
+        "cp": envio.codigopostal,
+        "referencias": envio.referencias,
+        "recibe": envio.nombrereceptor,
+        "telRecibe": envio.telefonoreceptor,
+    }
+
+
 def serialize_pedido(order, *, show_amount_due: bool = False) -> dict:
     """`show_amount_due`: para quien acaba de crear el pedido, `pagadoHoy` es lo
     que le toca pagar (así lo usa PaymentModal). En listados es lo ya pagado."""
@@ -194,6 +263,11 @@ def serialize_pedido(order, *, show_amount_due: bool = False) -> dict:
         "dedicatoriaDe": dedication.departede if dedication else None,
         "dedicatoriaMensaje": dedication.mensaje if dedication else None,
         "activo": not cancelled,
+        "canal": _CANALES.get(order.canal),
+        "entregaProgramada": iso_z(order.fechaentregaprogramada),
+        "requiereCodigoEntrega": order.canal == "TiendaWeb" and order.estadopedido not in ("Entregado", "Cancelado"),
+        "direccionDetalle": _address_detail(envio),
+        "lineas": [_line(d) for d in order.detalles],
     }
     data.update(_colors_from_description(detail.descripcion if detail else None))
     return data

@@ -11,7 +11,7 @@ from flask import Blueprint, Response, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from ..extensions import db
+from ..extensions import db, limiter
 from ..http import bool_arg, choice_arg, date_arg, int_arg, pagination, parse_body, text_arg
 from ..models import Pago, Producto, QRImprimible
 from ..models.sale import ESTADOS_PAGO_PEDIDO, ESTADOS_PEDIDO
@@ -179,10 +179,16 @@ def cancel(order_id: int):
 
 
 @bp.route("/api/sales/<int:order_id>/status", methods=["PATCH"])
+@limiter.limit("60 per minute")
 @login_required
 def change_status(order_id: int):
     payload = parse_body(SaleStatusIn)
-    _, charge = set_order_status_and_charge_balance(order_id, _ORDER_STATUS[payload.status])
+    _, charge = set_order_status_and_charge_balance(
+        order_id,
+        _ORDER_STATUS[payload.status],
+        delivery_code=payload.delivery_code,
+        skip_code_reason=payload.skip_code_reason,
+    )
     body = serialize_sale(get_order(order_id))
     body["balance_charge"] = (
         None

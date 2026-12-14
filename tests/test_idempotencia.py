@@ -11,7 +11,7 @@ from app.extensions import db, limiter
 from app.integrations.pey_client import PeyError
 from app.models import ClaveIdempotencia, Pago, Pedido, QRImprimible
 
-from conftest import ADMIN_PASSWORD, deposit_body
+from conftest import ADMIN_PASSWORD, deposit_body, next_slot
 
 ORIGIN = {"Origin": "https://app.rosaseternas.test"}
 
@@ -130,7 +130,7 @@ def test_qr_imprimible_con_clave(app, admin, make_product, fake_pey):
 
 def test_pedido_de_la_tienda_con_clave(app, client, make_product, fake_pey):
     body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": {"name": "Ana", "phone": "5598765432"},
-            "acepta_privacidad": True}
+            "acepta_privacidad": True, "delivery": {"type": "pickup", "scheduled_at": next_slot()}}
     headers = key()
     first = client.post("/api/shop/orders", json=body, headers=headers)
     again = client.post("/api/shop/orders", json=body, headers=headers)
@@ -143,7 +143,7 @@ def test_pedido_de_la_tienda_con_push_repetido_devuelve_lo_mismo(app, client, ma
     """Con clave, el reintento de la tienda no es un 429: recibe su pedido otra vez."""
     body = {"items": [{"product_id": make_product(), "qty": 1}],
             "customer": {"name": "Ana", "phone": "5598765432"}, "pay_method": "push",
-            "acepta_privacidad": True}
+            "acepta_privacidad": True, "delivery": {"type": "pickup", "scheduled_at": next_slot()}}
     headers = key()
     first = client.post("/api/shop/orders", json=body, headers=headers)
     again = client.post("/api/shop/orders", json=body, headers=headers)

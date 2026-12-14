@@ -13,7 +13,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..extensions import db, limiter
-from ..http import bool_arg, parse_body, text_arg
+from ..http import bool_arg, int_arg, parse_body, text_arg
 from ..money import quantize2, to_str
 from ..schemas.products import serialize_shop_product
 from ..schemas.sales import (
@@ -29,7 +29,7 @@ from ..schemas.sales import (
 )
 from ..services.idempotency import idempotent
 from ..security import is_authenticated, mask_phone
-from ..services import settings, share, shop
+from ..services import delivery as delivery_slots, settings, share, shop
 from ..services.sales import deposit_preview, derived_status, get_order, quote_preview
 from ..timeutil import iso_z
 
@@ -158,6 +158,17 @@ def quote():
     )
 
 
+@bp.route("/api/shop/slots", methods=["GET"])
+@limiter.limit("60 per minute")
+def slots():
+    """Horarios de entrega (un pedido por bloque). Público: no dice quién apartó cada uno."""
+    days = int_arg("days", 21, minimum=1, maximum=60)
+    made_to_order = bool_arg("made_to_order") or False
+    result = delivery_slots.list_days(days=days, made_to_order=made_to_order)
+    db.session.rollback()  # solo lectura
+    return jsonify({"timezone": "America/Mexico_City", "days": result})
+
+
 @bp.route("/api/shop/orders", methods=["POST"])
 @limiter.limit("5 per minute;20 per hour")
 @idempotent
@@ -228,6 +239,10 @@ def order_status(token: str):
             "payment": _payment_view(current),
             "can_retry": current is None and status in ("pending", "expired"),
             "created_at": iso_z(order.fechapedido),
+            "scheduled_at": iso_z(order.fechaentregaprogramada),
+            "delivery_type": "delivery" if order.tipoentrega == "Envio" else "pickup",
+            # Prueba de entrega: solo la ve quien ya pagó (con el token del pedido).
+            "delivery_code": delivery_slots.public_delivery_code(order),
         }
     )
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import deposit_body, paid_transaction, qr_event
+from conftest import deposit_body, next_slot, paid_transaction, qr_event
 
 
 def _sale(admin, sale_id):
@@ -72,6 +72,7 @@ def test_una_venta_cancelada_no_pasa_a_listo(admin, make_product, fake_pey, send
 
 def test_la_tienda_publica_ignora_la_marca(client, admin, make_product, fake_pey):
     body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": {"name": "Ana", "phone": "5598765432"},
-            "immediate_delivery": True, "acepta_privacidad": True}
+            "immediate_delivery": True, "acepta_privacidad": True,
+            "delivery": {"type": "pickup", "scheduled_at": next_slot()}}
     order = client.post("/api/shop/orders", json=body).get_json()
     assert admin.get(f"/api/sales/{order['order_number']}").get_json()["immediate_delivery"] is False
