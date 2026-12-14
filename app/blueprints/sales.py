@@ -41,7 +41,7 @@ from ..services.sales import (
     create_sale,
     get_order,
     list_sales,
-    set_order_status,
+    set_order_status_and_charge_balance,
 )
 from ..errors import AppError
 from ..money import to_str
@@ -182,8 +182,14 @@ def cancel(order_id: int):
 @login_required
 def change_status(order_id: int):
     payload = parse_body(SaleStatusIn)
-    set_order_status(order_id, _ORDER_STATUS[payload.status])
-    return jsonify(serialize_sale(get_order(order_id)))
+    _, charge = set_order_status_and_charge_balance(order_id, _ORDER_STATUS[payload.status])
+    body = serialize_sale(get_order(order_id))
+    body["balance_charge"] = (
+        None
+        if charge is None
+        else {"sent": charge.sent, "amount": to_str(charge.amount), "message": charge.message}
+    )
+    return jsonify(body)
 
 
 @bp.route("/api/payments/<int:payment_id>/review", methods=["POST"])

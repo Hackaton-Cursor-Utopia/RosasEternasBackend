@@ -166,7 +166,7 @@ Producto (extracto):
 | `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
 | `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
 | `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
-| `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado}` | 200 Venta | 404, 409 |
+| `PATCH /api/sales/:id/status` | S | `{status: pendiente\|taller\|listo\|envio\|entregado}` | 200 Venta + `balance_charge` (ver abajo) | 404, 409 |
 | `POST /api/payments/:id/review` | S | `{decision: accept\|reject, note?}` | 200 `{sale, payment}` | 404, 409 |
 | `GET /api/sales/export.csv` | S | `?by=payment\|sale` y los mismos filtros de la lista (incluido `period`) | CSV UTF-8 con BOM | 400 |
 | `GET /api/payments/:id/print-data` | S | | 200 datos para imprimir el QR de un cobro pendiente (abajo) | 404, 409 |
@@ -416,7 +416,7 @@ Respuesta de `POST /api/shop/quote` (para mostrar totales antes de confirmar):
 ```
 
 `subtotal` y `extras_total` van sin IVA; `unit_price` y `line_total`, con IVA.
-`deposit_allowed` es verdadero con sesión o con `SHOP_ALLOW_DEPOSIT=1`. Con sesión (o con anticipo
+`deposit_allowed` es verdadero con sesión o con `SHOP_ALLOW_DEPOSIT=1` (valor por omisión). Con sesión (o con anticipo
 permitido) también viene `deposit_options: [{"percent": 30, "amount": "..."}, {"percent": 50, "amount": "..."}]`
 para los botones del punto de venta (si no, `[]`); el renglón `express` se cotiza sin guardarse. Para confirmar, se puede
 mandar `total` como `expected_total` y recibir 409 `PRICE_CHANGED` si cambió.
@@ -426,7 +426,7 @@ persona): el nombre para la pantalla lo conserva el navegador. Un pedido web sin
 aparece en la ficha del cliente ni cambia sus datos; si el nombre capturado difiere, queda en las
 notas de la venta. Un segundo pedido web idéntico (todo el cuerpo igual) con push en menos de 60 s responde 429.
 
-La tienda cobra **solo el total** (`SHOP_ALLOW_DEPOSIT=0`). Notificaciones push desde la tienda:
+La tienda cobra el total o, a elección del cliente, un anticipo (`payment_plan: "deposit"`, `SHOP_ALLOW_DEPOSIT=1` por omisión; con `0` solo el total). `GET /api/shop/orders/:token` incluye `payment_plan` (`deposit`/`full`). Notificaciones push desde la tienda:
 1 por teléfono cada 30 minutos y tope diario por teléfono y por IP (429 con
 `details.retry_after_seconds`); con `SHOP_ALLOW_PUSH=0`, `pay_method: "push"` responde 409
 (ver sección 2). `status_url` supone la ruta `/pedidos?token=…`: la define el front.
@@ -439,7 +439,7 @@ Funciona sin cambiar el front, salvo el login (sección 4).
 |---|---|---|---|---|
 | `GET /api/pedidos` | S | `?limit&offset` | 200 arreglo `PedidoGuardado`. Los pedidos de la tienda aparecen hasta que tienen algún pago | 401 |
 | `POST /api/pedidos` | P (5/min, 20/h) / S | `PedidoGuardado`; opcionales `productoId`, `cantidad`, `extras` (claves) | 201 `PedidoGuardado` con montos del servidor | 400, 404, 409, 429 |
-| `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado}` | 200 `{ok, pedido}` | 404, 409 |
+| `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado}` | 200 `{ok, pedido, cobroSaldo}` (ver abajo) | 404, 409 |
 | `POST /api/pedidos/:folio/liquidar` | S | `{metodo?: efectivo\|transferencia, nota?}` | 200 `{ok, paymentId, pedido}`. **Registra un pago manual** por el saldo (no es CoDi) | 404, 409 |
 | `POST /api/pagos/solicitar-codi` | P (5/min, 30/h) / S | `{folio, telefono, monto?}` (sin sesión el teléfono debe ser el del pedido y `monto` se ignora) | 200 `{ok, mensaje, estatus:"SOLICITUD_ENVIADA", pushId, paymentId, montoCobrado, expiresAt}` | 400, 404, 409, 429, 502, 503 |
 | `POST /api/pagos/solicitar-qr` | S | `{folio, monto?}` de un pedido **ya registrado** | 200 `{ok, folio, qrString, codiQrId, paymentId, montoCobrado, montoOriginal, expiresAt}` | 400, 404, 409, 502, 503 |
@@ -519,3 +519,15 @@ La cuenta de pruebas de pey es de un tercero y **no devuelve** el dinero.
 5. QR imprimible: producto con precio final `0.01`, `POST /api/printable-qrs`, pagarlo dos
    veces; deben salir dos ventas. Avisar el resultado al equipo antes de imprimir.
 6. Con el webhook desactivado, pagar y correr `flask reconcile`: la venta debe quedar pagada.
+
+### Cobro automático del saldo al entregar (tienda)
+
+Al pasar un pedido a `entregado` (`PATCH /api/pedidos/:folio/estado` o `PATCH /api/sales/:id/status`),
+si es del canal tienda (`TiendaWeb`), no está cancelado, ya tiene un pago (`montopagado > 0`), conserva
+saldo, no está en revisión y el cliente tiene teléfono, el servidor manda una notificación push de CoDi
+por el saldo (con las reglas del panel; reutiliza un push vigente igual). El cliente debe aceptarla en su
+banco. El cambio de estado nunca falla por esto: si el cobro falla, `enviado`/`sent` es `false`.
+Solo se intenta al cambiar a `entregado` (no si ya lo estaba). Otros canales o pedidos liquidados: `null`.
+
+- `/api/pedidos/:folio/estado` agrega `"cobroSaldo": null | {"enviado": bool, "monto": number, "mensaje": string}`.
+- `/api/sales/:id/status` agrega `"balance_charge": null | {"sent": bool, "amount": "0.18", "message": string}`.

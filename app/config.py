@@ -100,8 +100,8 @@ class Config:
     # --- Reglas de negocio (un solo lugar; las decididas por José el 3 dic 2026 son definitivas) ---
     # Definitivo (José, 3 dic 2026). Diseño 5.3-2: al cancelar se regresa el stock apartado si no se entregó.
     RESTOCK_ON_CANCEL = _env_bool("RESTOCK_ON_CANCEL", True)
-    # Diseño D11: la tienda en línea solo cobra el total.
-    SHOP_ALLOW_DEPOSIT = _env_bool("SHOP_ALLOW_DEPOSIT", False)
+    # La tienda cobra el total o un anticipo; el saldo se cobra con push al entregar.
+    SHOP_ALLOW_DEPOSIT = _env_bool("SHOP_ALLOW_DEPOSIT", True)
     # Notificación push CoDi desde la tienda pública (sin sesión). 0 = apagada (solo QR).
     SHOP_ALLOW_PUSH = _env_bool("SHOP_ALLOW_PUSH", True)
     # Topes diarios de la tienda pública (además de 1 push por teléfono cada 30 min).

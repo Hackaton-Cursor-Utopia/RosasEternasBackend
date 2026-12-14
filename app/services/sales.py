@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from ..errors import AppError
 from ..extensions import db
+from ..integrations import pey_client
 from ..models import (
     Dedicatoria,
     DetalleExtra,
@@ -32,7 +33,7 @@ from ..money import ZERO, D, positive_money, quantize2, to_str
 from ..timeutil import local_day_range, to_local, utcnow
 from . import catalog, customers, push_attempts, settings
 from .alerts import PAYMENT_REVIEW, create_alert
-from .charges import create_charge
+from .charges import charge_and_commit, create_charge
 from .ledger import append_note, lock_order, order_payments, recompute_order
 from .pricing import (
     DEFAULT_TAX_RATE,
@@ -766,3 +767,63 @@ def set_order_status(order_id: int, status: str) -> Pedido:
         order.envio.estadoenvio = {"EnRuta": "EnRuta", "Entregado": "Entregado"}.get(status, "Pendiente")
     db.session.commit()
     return order
+
+
+@dataclass
+class BalanceCharge:
+    """Resultado del cobro automático del saldo al entregar un pedido de la tienda."""
+
+    sent: bool
+    amount: Decimal
+    message: str
+
+
+def _balance_charge_phone(order: Pedido) -> str | None:
+    if order.canal != "TiendaWeb" or order.estadopedido == "Cancelado":
+        return None
+    if order.montopagado <= ZERO or order.saldo <= ZERO or order.estadopago == "revisar":
+        return None
+    customer = order.cliente
+    if customer is None or customers.is_walk_in(customer):
+        return None
+    return customers.normalize_phone(customer.telefono)
+
+
+def set_order_status_and_charge_balance(order_id: int, status: str) -> tuple[Pedido, BalanceCharge | None]:
+    """Cambia el estado y, si un pedido de la tienda pasa a Entregado con saldo, le
+    manda al cliente una notificación push de CoDi por el saldo (el cliente tiene que
+    aceptarla en su banco). El cambio de estado ya está confirmado: si el cobro falla
+    se informa, pero no se deshace nada."""
+    previous = db.session.scalar(select(Pedido.estadopedido).where(Pedido.ridpedido == order_id))
+    order = set_order_status(order_id, status)
+    if status != "Entregado" or previous == "Entregado":
+        return order, None
+    phone = _balance_charge_phone(order)
+    if phone is None:
+        return order, None
+    balance = quantize2(order.saldo)
+    suffix = phone[-4:]
+    try:
+        _, _, reused = charge_and_commit(
+            order_id,
+            method="push",
+            amount=balance,
+            phone=phone,
+            reuse_if=lambda payment, now: True,
+            note="Cobro automático del saldo al entregar el pedido.",
+        )
+    except AppError as exc:
+        reason = str(exc.message if hasattr(exc, "message") else exc).rstrip(".")
+    except Exception as exc:  # pey caído, error inesperado: la entrega ya quedó
+        current_app.logger.exception("Cobro automático del saldo falló (pedido %s)", order_id)
+        reason = str(exc).rstrip(".") if isinstance(exc, pey_client.PeyError) else "error inesperado"
+    else:
+        verb = "Ya había una notificación de cobro CoDi vigente" if reused else "Se envió la notificación de cobro CoDi"
+        return db.session.get(Pedido, order_id), BalanceCharge(
+            True, balance, f"{verb} por ${to_str(balance)} al celular terminación {suffix}."
+        )
+    return db.session.get(Pedido, order_id), BalanceCharge(
+        False,
+        balance,
+        f"No se pudo enviar el cobro del saldo: {reason}. Cóbralo desde Cobrar saldos.",
+    )

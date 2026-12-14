@@ -211,6 +211,7 @@ def order_status(token: str):
             "status": status,
             "order_status": order.estadopedido,
             "payment_status": order.estadopago,
+            "payment_plan": "deposit" if order.modalidadpago == "Anticipo" else "full",
             "total": to_str(order.total),
             "shipping_cost": to_str(order.costoenvio),
             "amount_paid": to_str(order.montopagado),

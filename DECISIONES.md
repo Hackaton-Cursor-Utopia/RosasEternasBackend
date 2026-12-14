@@ -222,7 +222,7 @@ solo lugar y necesitan confirmación. El contrato vigente está en [docs/API.md]
 | Regla | Por defecto | Dónde |
 |---|---|---|
 | Stock al cancelar | se regresa si no está entregada (definitivo, 3 dic) | `RESTOCK_ON_CANCEL` |
-| Anticipo en la tienda (D11) | solo pago completo | `SHOP_ALLOW_DEPOSIT=0` |
+| Anticipo en la tienda (D11) | permitido (100 % o anticipo); el saldo se cobra con push al entregar | `SHOP_ALLOW_DEPOSIT=1` |
 | Pago manual | permitido, con sesión (definitivo, 3 dic) | `ALLOW_MANUAL_PAYMENTS` |
 | Push desde la tienda | permitido, con límites (D25) | `SHOP_ALLOW_PUSH` |
 | Columnas del CSV (José) | por pago, desde `vw_contabilidad_pagos` | `app/services/csv_export.py` |

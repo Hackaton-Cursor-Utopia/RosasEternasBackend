@@ -16,6 +16,7 @@ from ..errors import AppError
 from ..extensions import db, limiter
 from ..http import int_arg, json_object, parse_body
 from ..models import Pedido, Producto
+from ..money import to_number
 from ..schemas.legacy import (
     LegacyOrderIn,
     LegacySettleIn,
@@ -30,7 +31,13 @@ from ..services.idempotency import idempotent
 from ..security import is_authenticated, login_required
 from ..services import catalog, customers, settings, shop
 from ..services.charges import charge_and_commit
-from ..services.sales import create_sale, full_load, get_order, set_order_status, unpaid_shop_order
+from ..services.sales import (
+    create_sale,
+    full_load,
+    get_order,
+    set_order_status_and_charge_balance,
+    unpaid_shop_order,
+)
 
 bp = Blueprint("pedidos", __name__)
 
@@ -196,8 +203,15 @@ def post_pedido():
 def patch_estado(folio: str):
     data = parse_body(LegacyStatusIn)
     order_id = _require_order(folio).ridpedido
-    set_order_status(order_id, _STATUS[data.estado])
-    return jsonify({"ok": True, "pedido": serialize_pedido(get_order(order_id))})
+    _, charge = set_order_status_and_charge_balance(order_id, _STATUS[data.estado])
+    balance_charge = (
+        None
+        if charge is None
+        else {"enviado": charge.sent, "monto": to_number(charge.amount), "mensaje": charge.message}
+    )
+    return jsonify(
+        {"ok": True, "pedido": serialize_pedido(get_order(order_id)), "cobroSaldo": balance_charge}
+    )
 
 
 @bp.route("/api/pedidos/<folio>/liquidar", methods=["POST"])
