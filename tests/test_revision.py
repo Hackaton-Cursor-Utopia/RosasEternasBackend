@@ -119,8 +119,10 @@ def test_anonimo_no_elige_folio_ni_nota_interna(client, admin, make_product):
         "/api/pedidos", json=_web_order(folio="DE-ELEGIDO-1", notaInterna="YA PAGADO, entregar")
     ).get_json()
     assert body["folio"] != "DE-ELEGIDO-1" and body["notaInterna"] == ""
-    saved = admin.get("/api/pedidos").get_json()[0]
-    assert "YA PAGADO" not in saved["notaInterna"]
+    # Sin pagar no aparece en el libro; el detalle sí se puede consultar.
+    assert admin.get("/api/pedidos").get_json() == []
+    saved = admin.get(f"/api/sales/{body['id']}").get_json()
+    assert "YA PAGADO" not in (saved["notes"] or "")
     # Con sesión se siguen respetando.
     own = admin.post(
         "/api/pedidos", json=_web_order(folio="DE-ELEGIDO-2", notaInterna="nota de Miguel")
@@ -131,14 +133,16 @@ def test_anonimo_no_elige_folio_ni_nota_interna(client, admin, make_product):
 def test_pedido_anonimo_sin_pagar_no_altera_al_cliente(app, client, admin, make_product):
     make_product()
     customer_id = _owner(app)
-    client.post("/api/pedidos", json=_web_order(clienteCorreo="intruso@example.com", aceptaWhatsApp=True))
+    created = client.post(
+        "/api/pedidos", json=_web_order(clienteCorreo="intruso@example.com", aceptaWhatsApp=True)
+    ).get_json()
     detail = admin.get(f"/api/customers/{customer_id}").get_json()
     assert detail["customer"]["name"] == OWNER["name"] and detail["customer"]["email"] == OWNER["email"]
     assert detail["customer"]["accepts_whatsapp"] is False
     assert detail["sales"] == [] and detail["totals"]["balance"] == "0.00"
-    # El pedido sigue visible en el historial, con el nombre que se capturó.
-    order = admin.get("/api/sales?channel=shop").get_json()["items"][0]
-    assert "Intruso" in admin.get(f"/api/sales/{order['id']}").get_json()["notes"]
+    # Sin pagar tampoco está en el historial, pero el detalle guarda el nombre que se capturó.
+    assert admin.get("/api/sales?channel=shop").get_json()["items"] == []
+    assert "Intruso" in admin.get(f"/api/sales/{created['id']}").get_json()["notes"]
 
 
 def test_el_punto_de_venta_corrige_datos_puestos_por_la_web(app, client, admin, make_product, fake_pey):

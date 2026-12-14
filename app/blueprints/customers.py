@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from flask import Blueprint, jsonify
-from sqlalchemy import and_, func, not_, select
+from sqlalchemy import func, not_, select
 
 from ..errors import AppError
 from ..extensions import db
@@ -14,7 +14,7 @@ from ..schemas.customers import CustomerUpdateIn, serialize_customer
 from ..schemas.sales import serialize_payment, serialize_sale_summary
 from ..security import login_required
 from ..services import customers as service
-from ..services.sales import full_load
+from ..services.sales import full_load, unpaid_shop_order
 
 bp = Blueprint("customers", __name__)
 
@@ -50,10 +50,8 @@ def customer_balances():
 def customer_detail(customer_id: int):
     customer = _get_or_404(customer_id)
     # Un pedido web sin ningún pago lo pudo crear cualquiera con ese teléfono:
-    # no entra en la ficha del cliente (sigue en el historial de ventas).
-    unpaid_web = and_(
-        Pedido.canal == "TiendaWeb", Pedido.estadopago == "pending", Pedido.montopagado <= 0
-    )
+    # no entra en la ficha del cliente.
+    unpaid_web = unpaid_shop_order()
     orders = db.session.scalars(
         select(Pedido)
         .where(Pedido.ridsujeto == customer_id, not_(unpaid_web))

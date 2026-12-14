@@ -597,6 +597,15 @@ def derived_status(order: Pedido, payments: list[Pago]) -> str:
     return "pending"
 
 
+def unpaid_shop_order():
+    """Pedido de la tienda en línea sin ningún pago (ni uno por revisar).
+
+    No existe para el taller hasta que la persona paga: no se muestra en el libro de
+    pedidos, el historial ni la ficha del cliente, ni cuenta como saldo por cobrar.
+    """
+    return and_(Pedido.canal == "TiendaWeb", Pedido.estadopago == "pending", Pedido.montopagado <= 0)
+
+
 def _status_condition(status: str):
     cancelled = Pedido.estadopedido == "Cancelado"
     has_pending = exists().where(Pago.ridpedido == Pedido.ridpedido, Pago.estado == "Pendiente")
@@ -626,7 +635,7 @@ class SaleFilters:
     q: str | None = None
 
     def conditions(self, *, with_dates: bool = True) -> list:
-        conditions = []
+        conditions = [not_(unpaid_shop_order())]
         if with_dates:
             start, end = local_day_range(self.date_from, self.date_to)
             if start:

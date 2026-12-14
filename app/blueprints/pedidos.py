@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from flask import Blueprint, jsonify
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, select
 
 from ..errors import AppError
 from ..extensions import db, limiter
@@ -30,7 +30,7 @@ from ..services.idempotency import idempotent
 from ..security import is_authenticated, login_required
 from ..services import catalog, customers, settings, shop
 from ..services.charges import charge_and_commit
-from ..services.sales import create_sale, full_load, get_order, set_order_status
+from ..services.sales import create_sale, full_load, get_order, set_order_status, unpaid_shop_order
 
 bp = Blueprint("pedidos", __name__)
 
@@ -149,10 +149,15 @@ def _sale_input(data: LegacyOrderIn, *, admin: bool) -> SaleCreateIn:
 @bp.route("/api/pedidos", methods=["GET"])
 @login_required
 def list_pedidos():
-    """Libro de pedidos (arreglo, más recientes primero)."""
+    """Libro de pedidos (arreglo, más recientes primero).
+
+    Los pedidos de la tienda aparecen hasta que se pagan (anticipo o completo): antes
+    no hay nada que preparar.
+    """
     limit = int_arg("limit", 500, minimum=1, maximum=1000)
     orders = db.session.scalars(
         select(Pedido)
+        .where(not_(unpaid_shop_order()))
         .options(*full_load())
         .order_by(Pedido.fechapedido.desc(), Pedido.ridpedido.desc())
         .limit(limit)

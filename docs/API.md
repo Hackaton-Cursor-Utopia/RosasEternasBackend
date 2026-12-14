@@ -162,7 +162,7 @@ Producto (extracto):
 | Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
 |---|---|---|---|---|
 | `POST /api/sales` | S | Ver abajo | 201 `{sale, payment\|null, order_token}`; **200** si era un doble envío con push (`order_token: null`) | 400, 404, 409, 429, 502, 503 |
-| `GET /api/sales` | S | `?period=today\|week\|month` (hora CDMX; semana desde el lunes, mes desde el día 1) o `?from&to` (AAAA-MM-DD, hora CDMX; tienen prioridad), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}`. El resumen se calcula en el servidor sobre **todo el filtro** (no solo la página) y no suma canceladas; `tax_total` es el IVA trasladado de las ventas del filtro. Cada venta de `items` trae `items:[{name,qty,line_total}]` e `items_summary` | 400 |
+| `GET /api/sales` | S | `?period=today\|week\|month` (hora CDMX; semana desde el lunes, mes desde el día 1) o `?from&to` (AAAA-MM-DD, hora CDMX; tienen prioridad), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}`. No incluye pedidos de la tienda sin ningún pago (aparecen al pagar el anticipo o el total). El resumen se calcula en el servidor sobre **todo el filtro** (no solo la página) y no suma canceladas; `tax_total` es el IVA trasladado de las ventas del filtro. Cada venta de `items` trae `items:[{name,qty,line_total}]` e `items_summary` | 400 |
 | `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
 | `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
 | `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
@@ -437,7 +437,7 @@ Funciona sin cambiar el front, salvo el login (sección 4).
 
 | Método y ruta | Auth | Cuerpo | Respuesta | Errores |
 |---|---|---|---|---|
-| `GET /api/pedidos` | S | `?limit&offset` | 200 arreglo `PedidoGuardado` | 401 |
+| `GET /api/pedidos` | S | `?limit&offset` | 200 arreglo `PedidoGuardado`. Los pedidos de la tienda aparecen hasta que tienen algún pago | 401 |
 | `POST /api/pedidos` | P (5/min, 20/h) / S | `PedidoGuardado`; opcionales `productoId`, `cantidad`, `extras` (claves) | 201 `PedidoGuardado` con montos del servidor | 400, 404, 409, 429 |
 | `PATCH /api/pedidos/:folio/estado` | S | `{estado: taller\|listo\|envio\|entregado}` | 200 `{ok, pedido}` | 404, 409 |
 | `POST /api/pedidos/:folio/liquidar` | S | `{metodo?: efectivo\|transferencia, nota?}` | 200 `{ok, paymentId, pedido}`. **Registra un pago manual** por el saldo (no es CoDi) | 404, 409 |

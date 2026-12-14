@@ -395,3 +395,18 @@ def test_el_punto_de_venta_no_pide_aviso_de_privacidad(admin, make_product, fake
         "charge": {"method": "qr"},
     }
     assert admin.post("/api/sales", json=body).status_code == 201
+
+
+def test_el_libro_muestra_el_pedido_de_la_tienda_hasta_que_se_paga(
+    client, admin, make_product, fake_pey, send_webhook
+):
+    from conftest import qr_event
+
+    created = _order(client, make_product()).get_json()
+    folio = created["folio"]
+    folios = lambda url: [p["folio"] for p in admin.get(url).get_json()]  # noqa: E731
+    assert folio not in folios("/api/pedidos")
+    assert admin.get("/api/sales?channel=shop").get_json()["items"] == []
+    send_webhook(qr_event(amount="350.00", tx="01LIBRO", qr_id=fake_pey.qr_calls[0]["id"]))
+    assert folio in folios("/api/pedidos")
+    assert [s["folio"] for s in admin.get("/api/sales?channel=shop").get_json()["items"]] == [folio]
