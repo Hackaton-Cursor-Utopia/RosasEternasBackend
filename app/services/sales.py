@@ -131,6 +131,7 @@ class _Line:
     personalization: dict | None
     extras: list[_Extra]
     dedication: object | None
+    image_url: str | None = None
 
 
 def _resolve_extras(item) -> list[_Extra]:
@@ -195,6 +196,7 @@ def _resolve_line(item) -> _Line:
                 preciosiniva=unit_net,
                 tasaiva=DEFAULT_TAX_RATE,
                 stock=0,  # es un encargo
+                imageurl=item.express.image_url,
                 activo=True,
             )
             db.session.add(product)
@@ -208,6 +210,7 @@ def _resolve_line(item) -> _Line:
             personalization=None,
             extras=extras,
             dedication=item.dedication,
+            image_url=item.express.image_url,
         )
 
     custom = item.custom
@@ -526,6 +529,7 @@ def _create_sale(data, *, channel, origin, overwrite_customer, folio) -> CreateS
             total=totals.line_total,
             desdeinventario=spec.from_stock,
             cantidadapartada=0,
+            imagenurl=spec.image_url,
         )
         db.session.add(detail)
         db.session.flush()

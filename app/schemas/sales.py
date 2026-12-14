@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..money import quantize2, to_str
 from ..security import mask_phone
@@ -18,6 +18,7 @@ from ..services.customers import is_walk_in
 from ..services.payments import REVIEW_CODES
 from ..services.sales import CHANNEL_CODES, derived_status
 from ..timeutil import iso_z, utcnow
+from .products import validate_image_url
 
 PHONE_PATTERN = r"^[0-9]{10}$"
 
@@ -45,6 +46,13 @@ class ExpressItemIn(_In):
     unit_price_net: Decimal | None = None
     unit_price: Decimal | None = None
     save_to_inventory: bool = False
+    # Foto opcional del ramo (la URL que devuelve POST /api/uploads/image); misma regla que la del producto.
+    image_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("image_url")
+    @classmethod
+    def _url_segura(cls, value: str | None) -> str | None:
+        return validate_image_url(value or None)
 
     @model_validator(mode="after")
     def _un_precio(self):
@@ -243,6 +251,13 @@ def serialize_payment(payment) -> dict | None:
     }
 
 
+def line_image(item) -> str | None:
+    """Foto del renglón: la propia (venta express) o, si no, la del producto."""
+    if item.imagenurl:
+        return item.imagenurl
+    return item.producto.imageurl if item.producto is not None else None
+
+
 def serialize_sale_item(item) -> dict:
     personalization = item.personalizacion
     dedication = item.dedicatoria
@@ -281,6 +296,7 @@ def serialize_sale_item(item) -> dict:
         "dedication": None
         if dedication is None
         else {"to": dedication.para, "from": dedication.departede, "message": dedication.mensaje},
+        "image_url": line_image(item),
     }
 
 

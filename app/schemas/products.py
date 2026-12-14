@@ -17,6 +17,13 @@ from ..services.products import final_price
 from ..timeutil import iso_z
 
 
+def validate_image_url(value: str | None) -> str | None:
+    """Misma regla para la imagen de un producto y la foto de una venta express."""
+    if value and not value.startswith(("https://", "http://", "/")):
+        raise ValueError("La imagen debe ser una URL http(s) o una ruta que empiece con '/'.")
+    return value
+
+
 def _alias(*names: str):
     return AliasChoices(*names)
 
@@ -55,9 +62,7 @@ class _ProductFields(BaseModel):
     @field_validator("image_url")
     @classmethod
     def _url_segura(cls, value: str | None) -> str | None:
-        if value and not value.startswith(("https://", "http://", "/")):
-            raise ValueError("La imagen debe ser una URL http(s) o una ruta que empiece con '/'.")
-        return value
+        return validate_image_url(value)
 
     def changes(self) -> dict:
         """Solo los campos que mandó el cliente."""

@@ -214,10 +214,15 @@ Cuerpo de `POST /api/sales`:
   aceptándose `unit_price` (precio final con IVA) en lugar de `unit_price_net`, pero se manda
   exactamente uno de los dos (si no, 400); anticipo con `deposit: {type: "percent", value: 30|50|n}` o `{type: "amount", value}`
   (cualquier monto mayor que 0 y menor que el total).
+- Foto opcional del ramo express: `express.image_url` (la URL que devuelve `POST /api/uploads/image`; misma regla que
+  el `image_url` de un producto: `http(s)://` o ruta que empieza con `/`, máx. 500 caracteres; si no, 400). Se guarda en
+  `detallepedido.imagenurl` y, con `save_to_inventory: true`, también es la imagen del producto nuevo. Sale como
+  `image_url` en cada renglón de `GET /api/sales/:id` (`items[]`) y como `imagenUrl` en `lineas[]` de `PedidoGuardado`
+  (si el renglón no tiene foto propia, cae a la imagen del producto; si tampoco, `null`).
 
 - `payment_plan`: `full` (por omisión) o `deposit`. Con anticipo se manda `deposit_amount`
   (`0 < x < total`) o `deposit` (`percent`/`amount`), y `customer` es obligatorio.
-- Cada renglón lleva exactamente uno de `product_id`, `express` (`unit_price_net` sin IVA; `unit_price` con IVA solo por compatibilidad) o
+- Cada renglón lleva exactamente uno de `product_id`, `express` (`unit_price_net` sin IVA, `image_url` opcional; `unit_price` con IVA solo por compatibilidad) o
   `custom` (tarifa por rosa sin IVA, desde `TarifasPorRosa`).
 - `charge.method`: `qr`, `push`, `manual` (efectivo o transferencia, queda pagado) o `none`.
   Vigencia: 6 minutos a 7 días (por omisión 15 min).
@@ -238,7 +243,7 @@ Respuesta (extracto de un anticipo de $210 ya pagado):
  "items": [{"id": 1, "product_id": 1, "name": "Ramo Café Toffee", "qty": 2, "from_stock": true,
             "stock_taken": 2, "unit_price": "350.00", "unit_price_net": "301.72", "tax_rate": "0.16",
             "line_subtotal": "603.44", "line_tax": "96.56", "line_total": "700.00",
-            "personalization": null, "extras": [], "dedication": null, "description": null}],
+            "personalization": null, "extras": [], "dedication": null, "description": null, "image_url": null}],
  "payments": [{"id": 1, "kind": "deposit", "method": "codi_qr", "status": "paid",
                "amount": "210.00", "amount_received": "210.00", "num_ref": "1",
                "codi_qr_id": "…", "qr_string": null, "expires_at": "2026-11-30T07:44:50Z",

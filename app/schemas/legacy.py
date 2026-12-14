@@ -16,6 +16,7 @@ from ..money import ZERO, quantize2, to_number
 from ..services import customers
 from ..services.shop import next_amount
 from ..timeutil import fecha_corta, iso_z, to_local
+from .sales import line_image
 
 
 class LegacyOrderIn(BaseModel):
@@ -185,7 +186,7 @@ def _line(detail) -> dict:
         "colorPapel2": paper_2,
         "colorMono": ribbon,
         "extras": [e.item.nombreitem for e in detail.extras],
-        "imagenUrl": detail.producto.imageurl if detail.producto is not None else None,
+        "imagenUrl": line_image(detail),
     }
 
 

@@ -80,6 +80,7 @@ class DetallePedido(db.Model):
     total = money()
     desdeinventario = flag(False)
     cantidadapartada = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    imagenurl = db.Column(db.String(500))  # foto opcional del ramo (venta express)
 
     pedido = db.relationship("Pedido", back_populates="detalles")
     producto = db.relationship("Producto")
