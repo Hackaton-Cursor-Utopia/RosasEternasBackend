@@ -95,10 +95,10 @@ def _lead_ok(block: Block, *, made_to_order: bool, now: datetime) -> bool:
 
 def _occupying(start: datetime, end: datetime, now: datetime):
     """Condiciones SQL de un pedido que ocupa un horario dentro de [start, end)."""
-    from .sales import unpaid_shop_order
+    from .sales import unpaid_order
 
     expired_hold = and_(
-        unpaid_shop_order(),
+        unpaid_order(),
         Pedido.fechapedido < now - timedelta(minutes=int(current_app.config["DELIVERY_HOLD_MINUTES"])),
     )
     return (

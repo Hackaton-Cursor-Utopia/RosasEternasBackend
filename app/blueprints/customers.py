@@ -14,7 +14,7 @@ from ..schemas.customers import CustomerUpdateIn, serialize_customer
 from ..schemas.sales import serialize_payment, serialize_sale_summary
 from ..security import login_required
 from ..services import customers as service
-from ..services.sales import full_load, unpaid_shop_order
+from ..services.sales import full_load, unpaid_order
 
 bp = Blueprint("customers", __name__)
 
@@ -51,7 +51,7 @@ def customer_detail(customer_id: int):
     customer = _get_or_404(customer_id)
     # Un pedido web sin ningún pago lo pudo crear cualquiera con ese teléfono:
     # no entra en la ficha del cliente.
-    unpaid_web = unpaid_shop_order()
+    unpaid_web = unpaid_order()
     orders = db.session.scalars(
         select(Pedido)
         .where(Pedido.ridsujeto == customer_id, not_(unpaid_web))

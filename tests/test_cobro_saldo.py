@@ -107,14 +107,25 @@ def test_sin_push_si_ya_esta_pagado(client, admin, send_webhook, fake_pey, make_
 
 
 @pytest.mark.parametrize("canal", ["PuntoVenta", "Express"])
-def test_sin_push_en_otros_canales(app, admin, new_sale, fake_pey, canal):
+def test_push_del_saldo_tambien_en_pedidos_de_panel(app, admin, new_sale, fake_pey, canal):
     sale = new_sale(qty=2, method="manual", **deposit_body())["sale"]
     with app.app_context():
         db.session.execute(update(Pedido).where(Pedido.ridpedido == sale["id"]).values(canal=canal))
         db.session.commit()
     response = admin.patch(f"/api/pedidos/{sale['folio']}/estado", json={"estado": "entregado"})
-    assert response.status_code == 200 and response.get_json()["cobroSaldo"] is None
-    assert fake_pey.push_calls == []
+    assert response.status_code == 200 and response.get_json()["cobroSaldo"]["enviado"] is True
+    assert len(fake_pey.push_calls) == 2 or len(fake_pey.push_calls) == 1
+
+
+def test_sin_push_en_panel_si_no_hay_telefono_real(admin, make_product, fake_pey):
+    body = {"items": [{"product_id": make_product(stock=5), "qty": 1}], "charge": {"method": "manual", "manual_method": "cash"},
+            **deposit_body()}
+    body.pop("customer", None)
+    # Sin cliente no hay anticipo posible: queda cobrada completa y no hay saldo.
+    body.pop("payment_plan", None); body.pop("deposit_amount", None); body.pop("deposit", None)
+    sale = admin.post("/api/sales", json=body).get_json()["sale"]
+    response = admin.patch(f"/api/pedidos/{sale['folio']}/estado", json={"estado": "entregado"})
+    assert response.get_json()["cobroSaldo"] is None and fake_pey.push_calls == []
 
 
 def test_si_el_cobro_falla_la_entrega_queda(

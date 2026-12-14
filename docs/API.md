@@ -162,7 +162,7 @@ Producto (extracto):
 | Método y ruta | Auth | Cuerpo / query | Respuesta | Errores |
 |---|---|---|---|---|
 | `POST /api/sales` | S | Ver abajo | 201 `{sale, payment\|null, order_token}`; **200** si era un doble envío con push (`order_token: null`) | 400, 404, 409, 429, 502, 503 |
-| `GET /api/sales` | S | `?period=today\|week\|month` (hora CDMX; semana desde el lunes, mes desde el día 1) o `?from&to` (AAAA-MM-DD, hora CDMX; tienen prioridad), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}`. No incluye pedidos de la tienda sin ningún pago (aparecen al pagar el anticipo o el total). El resumen se calcula en el servidor sobre **todo el filtro** (no solo la página) y no suma canceladas; `tax_total` es el IVA trasladado de las ventas del filtro. Cada venta de `items` trae `items:[{name,qty,line_total}]` e `items_summary` | 400 |
+| `GET /api/sales` | S | `?period=today\|week\|month` (hora CDMX; semana desde el lunes, mes desde el día 1) o `?from&to` (AAAA-MM-DD, hora CDMX; tienen prioridad), `status` (`pending`,`paid`,`expired`,`cancelled`,`revisar`), `order_status`, `payment_status` (`pending`,`partial`,`paid`,`revisar`), `channel` (`pos`,`express`,`shop`,`printed_qr`), `customer_id`, `needs_review`, `q`, `limit`, `offset` | 200 `{items, total, limit, offset, summary:{count,total,tax_total,amount_paid,balance}}`. No incluye pedidos de ningún canal sin ningún pago (aparecen al pagar el anticipo o el total). El resumen se calcula en el servidor sobre **todo el filtro** (no solo la página) y no suma canceladas; `tax_total` es el IVA trasladado de las ventas del filtro. Cada venta de `items` trae `items:[{name,qty,line_total}]` e `items_summary` | 400 |
 | `GET /api/sales/:id` | S | | 200 Venta completa. **Polling de la pantalla de cobro** (2–3 s) | 404 |
 | `POST /api/sales/:id/payments` | S | `{method: qr\|push\|manual, amount?, phone?, expiration_minutes?, manual_method?: cash\|transfer, note?, force_new?}`; sin `amount` = saldo | 201 `{sale, payment}`; **200** si ya había un cobro igual pendiente y vigente (no se crea otro) | 400, 404, 409, 429, 502, 503 |
 | `POST /api/sales/:id/cancel` | S | `{reason, restock?}` | 200 Venta | 400, 404, 409 |
@@ -196,9 +196,17 @@ Cuerpo de `POST /api/sales`:
 
 - `immediate_delivery` (por omisión `false`): marca una **venta de vitrina que se entrega al momento**.
   Cuando la venta se liquida (webhook, conciliación, pago manual o al aceptar un pago en revisión),
-  el **servidor** pasa `order_status` de `Pendiente` a `Listo`, aunque la pantalla de cobro ya
-  esté cerrada. Con anticipo, ocurre al liquidar el saldo. La respuesta de la venta trae
+  el **servidor** pasa `order_status` de `Pendiente` a `Entregado` (y el envío, si hay), aunque la pantalla de cobro ya
+  esté cerrada. Es venta de panel: no pide código de entrega. Con `immediate_delivery: true` el pago debe ser
+  completo: con `payment_plan: "deposit"` responde 400 `VALIDATION_ERROR` ("Si se lo lleva ahora, el pago es completo."). La respuesta de la venta trae
   `immediate_delivery`. La tienda pública lo ignora.
+- Venta manual rápida desde inventario ("Lo vendí por otro medio"): `POST /api/sales` con
+  `{"items":[{"product_id":N,"qty":1}],"charge":{"method":"manual","manual_method":"cash"},"immediate_delivery":true}`
+  (sin `customer` = cliente de mostrador). Queda pagada, descuenta stock y termina en `Entregado`.
+  No existe `manual_method: "other"` porque `pagos.metodopago` tiene un CHECK en la base de datos.
+- Un pedido sin ningún pago no aparece en el libro, el historial ni la ficha del cliente (sí en `GET /api/sales/:id`,
+  para seguir el cobro). Si pasan `DELIVERY_HOLD_MINUTES` sin pago ni cobro CoDi vigente, la conciliación lo cancela
+  sola (nota "Cancelado automáticamente: no se recibió ningún pago."; `reconcile` devuelve `abandoned`).
 - Punto de venta: varios renglones con cantidades en `items`; venta express por nombre y **precio sin IVA**
   con `express: {name, unit_price_net, save_to_inventory}` (con `true` crea el arreglo en inventario con
   stock 0 y `preciosiniva = unit_price_net`). El servidor calcula el IVA (16 %, redondeo por renglón)
@@ -423,7 +431,7 @@ para los botones del punto de venta (si no, `[]`); el renglón `express` se coti
 mandar `total` como `expected_total` y recibir 409 `PRICE_CHANGED` si cambió.
 
 Las rutas públicas nunca devuelven datos guardados de un cliente (el teléfono puede ser de otra
-persona): el nombre para la pantalla lo conserva el navegador. Un pedido web sin ningún pago no
+persona): el nombre para la pantalla lo conserva el navegador. Un pedido sin ningún pago (de cualquier canal) no
 aparece en la ficha del cliente ni cambia sus datos; si el nombre capturado difiere, queda en las
 notas de la venta. Un segundo pedido web idéntico (todo el cuerpo igual) con push en menos de 60 s responde 429.
 
@@ -524,11 +532,11 @@ La cuenta de pruebas de pey es de un tercero y **no devuelve** el dinero.
 ### Cobro automático del saldo al entregar (tienda)
 
 Al pasar un pedido a `entregado` (`PATCH /api/pedidos/:folio/estado` o `PATCH /api/sales/:id/status`),
-si es del canal tienda (`TiendaWeb`), no está cancelado, ya tiene un pago (`montopagado > 0`), conserva
+si no está cancelado (cualquier canal: tienda, punto de venta o express), ya tiene un pago (`montopagado > 0`), conserva
 saldo, no está en revisión y el cliente tiene teléfono, el servidor manda una notificación push de CoDi
 por el saldo (con las reglas del panel; reutiliza un push vigente igual). El cliente debe aceptarla en su
 banco. El cambio de estado nunca falla por esto: si el cobro falla, `enviado`/`sent` es `false`.
-Solo se intenta al cambiar a `entregado` (no si ya lo estaba). Otros canales o pedidos liquidados: `null`.
+Solo se intenta al cambiar a `entregado` (no si ya lo estaba). Pedidos liquidados o de cliente de mostrador (sin teléfono real): `null`.
 
 - `/api/pedidos/:folio/estado` agrega `"cobroSaldo": null | {"enviado": bool, "monto": number, "mensaje": string}`.
 - `/api/sales/:id/status` agrega `"balance_charge": null | {"sent": bool, "amount": "0.18", "message": string}`.
@@ -552,7 +560,7 @@ los días anteriores a hoy + 2. Un bloque pasado o demasiado pronto sale con `av
 debe empezar al menos 3 h después de ahora). Nunca dice quién apartó un bloque.
 
 Un bloque está ocupado si algún pedido tiene `fechaentregaprogramada` dentro de él, no está cancelado y no es un
-pedido de la tienda sin ningún pago con más de 30 min de creado (ese pedido aparta el horario mientras se paga).
+pedido (de cualquier canal) sin ningún pago con más de 30 min de creado (ese pedido aparta el horario mientras se paga).
 Cada bloque admite un solo pedido, a domicilio o para recoger.
 
 Validación de `delivery.scheduled_at` (se compara el instante; cualquier zona sirve):

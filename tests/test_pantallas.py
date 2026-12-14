@@ -23,8 +23,8 @@ def _age(app, sale_id: int, days: int) -> None:
 
 # --- Historial ----------------------------------------------------------------------
 def test_historial_por_periodo_hoy_semana_mes(app, admin, new_sale, fake_pey):
-    today = new_sale()["sale"]["id"]
-    old = new_sale()["sale"]["id"]
+    today = new_sale(method="manual")["sale"]["id"]
+    old = new_sale(method="manual")["sale"]["id"]
     _age(app, old, 70)
 
     def ids(period):

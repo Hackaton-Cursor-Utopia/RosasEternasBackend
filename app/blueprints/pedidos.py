@@ -36,7 +36,7 @@ from ..services.sales import (
     full_load,
     get_order,
     set_order_status_and_charge_balance,
-    unpaid_shop_order,
+    unpaid_order,
 )
 
 bp = Blueprint("pedidos", __name__)
@@ -166,7 +166,7 @@ def list_pedidos():
     limit = int_arg("limit", 500, minimum=1, maximum=1000)
     orders = db.session.scalars(
         select(Pedido)
-        .where(not_(unpaid_shop_order()))
+        .where(not_(unpaid_order()))
         .options(*full_load())
         .order_by(Pedido.fechapedido.desc(), Pedido.ridpedido.desc())
         .limit(limit)

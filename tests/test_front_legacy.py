@@ -129,9 +129,8 @@ def test_listado_solo_con_sesion(client, admin, make_product):
     make_product()
     admin.post("/api/pedidos", json=express())
     assert client.get("/api/pedidos").status_code == 401
-    pedidos = admin.get("/api/pedidos").get_json()
-    assert pedidos[0]["folio"] == "DE-EX-1234" and pedidos[0]["pagadoHoy"] == 0
-    assert pedidos[0]["saldoRestante"] == 350
+    # Un pedido sin ningún pago no existe para el taller, sea del canal que sea.
+    assert admin.get("/api/pedidos").get_json() == []
 
 
 def test_cambiar_estado(admin, make_product):

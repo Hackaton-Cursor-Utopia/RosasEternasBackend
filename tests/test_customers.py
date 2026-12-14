@@ -80,13 +80,13 @@ def test_libro_por_liquidar_coincide_con_cobrar_saldos(admin, new_sale):
     """El filtro "Por Liquidar" del libro (saldo > 0 con algo ya pagado) debe dar los
     mismos pedidos que los saldos por cobrar; un pedido sin pagar nada no es deuda."""
     owes = new_sale(qty=2, method="manual", **deposit_body(phone="5511111111"))["sale"]
-    new_sale(qty=1, **deposit_body(phone="5533333333"))  # anticipo sin pagar
+    new_sale(qty=1, **deposit_body(phone="5533333333"))  # anticipo sin pagar: no existe para el taller
     paid = new_sale(qty=1, method="manual")["sale"]
 
     book = admin.get("/api/pedidos").get_json()
     por_liquidar = {o["folio"] for o in book if o["saldoRestante"] > 0 and o["montoPagado"] > 0}
     sin_pagar = [o for o in book if o["saldoRestante"] > 0 and o["montoPagado"] == 0]
-    assert por_liquidar == {owes["folio"]} and len(sin_pagar) == 1 and paid["folio"] not in por_liquidar
+    assert por_liquidar == {owes["folio"]} and len(sin_pagar) == 0 and paid["folio"] not in por_liquidar
 
     pending = admin.get("/api/customers/balances?status=pending").get_json()
     assert sum(r["open_sales"] for r in pending["items"]) == len(por_liquidar)

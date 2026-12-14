@@ -433,6 +433,12 @@ def _create_sale(data, *, channel, origin, overwrite_customer, folio) -> CreateS
         customer = customers.walk_in_customer()
 
     deposit_amount = None
+    if data.immediate_delivery and data.payment_plan == "deposit" and channel != "TiendaWeb":
+        raise AppError(
+            "Si se lo lleva ahora, el pago es completo.",
+            code="VALIDATION_ERROR",
+            details={"fields": {"payment_plan": "Debe ser completo"}},
+        )
     if data.payment_plan == "deposit":
         try:
             if data.deposit_amount is not None:
@@ -605,13 +611,16 @@ def derived_status(order: Pedido, payments: list[Pago]) -> str:
     return "pending"
 
 
-def unpaid_shop_order():
-    """Pedido de la tienda en línea sin ningún pago (ni uno por revisar).
+def unpaid_order():
+    """Pedido de cualquier canal sin ningún pago (ni uno por revisar).
 
     No existe para el taller hasta que la persona paga: no se muestra en el libro de
     pedidos, el historial ni la ficha del cliente, ni cuenta como saldo por cobrar.
     """
-    return and_(Pedido.canal == "TiendaWeb", Pedido.estadopago == "pending", Pedido.montopagado <= 0)
+    return and_(Pedido.estadopago == "pending", Pedido.montopagado <= 0)
+
+
+unpaid_shop_order = unpaid_order  # nombre anterior
 
 
 def _status_condition(status: str):
@@ -643,7 +652,7 @@ class SaleFilters:
     q: str | None = None
 
     def conditions(self, *, with_dates: bool = True) -> list:
-        conditions = [not_(unpaid_shop_order())]
+        conditions = [not_(unpaid_order())]
         if with_dates:
             start, end = local_day_range(self.date_from, self.date_to)
             if start:
@@ -811,7 +820,7 @@ def set_order_status(
 
 @dataclass
 class BalanceCharge:
-    """Resultado del cobro automático del saldo al entregar un pedido de la tienda."""
+    """Resultado del cobro automático del saldo al entregar un pedido (de cualquier canal)."""
 
     sent: bool
     amount: Decimal
@@ -819,7 +828,7 @@ class BalanceCharge:
 
 
 def _balance_charge_phone(order: Pedido) -> str | None:
-    if order.canal != "TiendaWeb" or order.estadopedido == "Cancelado":
+    if order.estadopedido == "Cancelado":
         return None
     if order.montopagado <= ZERO or order.saldo <= ZERO or order.estadopago == "revisar":
         return None
@@ -836,7 +845,7 @@ def set_order_status_and_charge_balance(
     delivery_code: str | None = None,
     skip_code_reason: str | None = None,
 ) -> tuple[Pedido, BalanceCharge | None]:
-    """Cambia el estado y, si un pedido de la tienda pasa a Entregado con saldo, le
+    """Cambia el estado y, si un pedido pasa a Entregado con saldo, le
     manda al cliente una notificación push de CoDi por el saldo (el cliente tiene que
     aceptarla en su banco). El cambio de estado ya está confirmado: si el cobro falla
     se informa, pero no se deshace nada."""

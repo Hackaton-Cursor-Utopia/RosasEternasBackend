@@ -11,14 +11,15 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from flask import current_app
+from sqlalchemy import and_, exists, func, not_, or_, select
 
 from ..extensions import db
 from ..integrations import pey_client
 from ..integrations.pey_client import PaymentNotice, PeyError, PeyPayloadError
-from ..models import Pago, QRImprimible, WebhookEvento
+from ..models import Pago, Pedido, QRImprimible, WebhookEvento
 from ..timeutil import utcnow
-from .ledger import lock_order, recompute_order
+from .ledger import append_note, lock_order, recompute_order
 from .payments import APPLIED, DUPLICATE, REVIEW, UNMATCHED, apply_payment_received
 
 logger = logging.getLogger("rosas.reconcile")
@@ -34,6 +35,7 @@ def _empty_summary() -> dict:
         "unmatched": 0,
         "duplicate": 0,
         "expired": 0,
+        "abandoned": 0,
         "errors": 0,
         "list_ok": True,
         "skipped_lock": False,
@@ -161,7 +163,68 @@ def _run(now: datetime) -> dict:
         _apply(_notices(found, summary, qr_id=qr_id), summary)
 
     _expire(now, summary)
+    _cancel_abandoned(now, summary)
     return summary
+
+
+ABANDONED_NOTE = "Cancelado automáticamente: no se recibió ningún pago."
+
+
+def _cancel_abandoned(now: datetime, summary: dict) -> None:
+    """Cancela los pedidos (de cualquier canal) que nunca recibieron un pago.
+
+    Solo toca pedidos pendientes, sin pago recibido ni por revisar, sin un cobro CoDi
+    vigente y con más de DELIVERY_HOLD_MINUTES de creados. Libera el stock como
+    `cancel_sale` (respeta RESTOCK_ON_CANCEL) y deja el horario de entrega libre.
+    """
+    from .sales import cancel_sale, unpaid_order
+
+    limit = now - timedelta(minutes=int(current_app.config["DELIVERY_HOLD_MINUTES"]))
+    live_charge = exists().where(
+        Pago.ridpedido == Pedido.ridpedido,
+        Pago.estado == "Pendiente",
+        or_(Pago.venceen.is_(None), Pago.venceen >= now - EXPIRE_GRACE),
+    )
+    any_payment = exists().where(
+        Pago.ridpedido == Pedido.ridpedido,
+        or_(
+            Pago.estado == "Pagado",
+            and_(Pago.motivorevision.is_not(None), Pago.resolucionrevision.is_(None)),
+        ),
+    )
+    ids = db.session.scalars(
+        select(Pedido.ridpedido)
+        .where(
+            unpaid_order(),
+            Pedido.estadopedido == "Pendiente",
+            Pedido.fechapedido < limit,
+            not_(live_charge),
+            not_(any_payment),
+        )
+        .order_by(Pedido.ridpedido)
+    ).all()
+    db.session.rollback()
+    for order_id in ids:
+        try:
+            order = lock_order(order_id)
+            # Ya con el candado: un pago que llegó mientras tanto lo salva.
+            if (
+                order is None
+                or order.estadopedido != "Pendiente"
+                or order.montopagado > 0
+                or order.estadopago != "pending"
+            ):
+                db.session.rollback()
+                continue
+            db.session.rollback()
+            order = cancel_sale(order_id, reason=ABANDONED_NOTE)
+            order.notainterna = append_note(order.notainterna, ABANDONED_NOTE)
+            db.session.commit()
+            summary["abandoned"] += 1
+        except Exception as exc:  # noqa: BLE001
+            db.session.rollback()
+            summary["errors"] += 1
+            logger.error("No se pudo cancelar un pedido sin pago: %s", type(exc).__name__)
 
 
 def _expire(now: datetime, summary: dict) -> None:

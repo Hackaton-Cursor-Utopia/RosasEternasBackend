@@ -412,7 +412,7 @@ def test_get_sale_404(admin):
 
 def test_listado_filtros_y_resumen(app, admin, new_sale):
     paid = new_sale(method="manual", qty=1)["sale"]
-    pending = new_sale(qty=2)["sale"]
+    unpaid = new_sale(qty=2)["sale"]  # sin pago: no existe para el taller
     partial = new_sale(qty=1, method="manual", **deposit_body())["sale"]
 
     def ids(query: str) -> set[int]:
@@ -421,9 +421,10 @@ def test_listado_filtros_y_resumen(app, admin, new_sale):
         return {item["id"] for item in response.get_json()["items"]}
 
     today = to_local(utcnow()).date()
-    assert ids("") == {paid["id"], pending["id"], partial["id"]}
+    assert unpaid["id"] not in ids("")
+    assert ids("") == {paid["id"], partial["id"]}
     assert ids("status=paid") == {paid["id"]}
-    assert ids("status=pending") == {pending["id"], partial["id"]}
+    assert ids("status=pending") == {partial["id"]}
     assert ids("payment_status=partial") == {partial["id"]}
     assert ids("channel=pos") == ids("") and ids("channel=shop") == set()
     assert ids(f"customer_id={partial['customer']['id']}") == {partial["id"]}
@@ -434,10 +435,10 @@ def test_listado_filtros_y_resumen(app, admin, new_sale):
     assert ids("needs_review=true") == set()
 
     body = admin.get("/api/sales?limit=2").get_json()
-    assert body["total"] == 3 and len(body["items"]) == 2
+    assert body["total"] == 2 and len(body["items"]) == 2
     assert body["summary"] == {
-        "count": 3, "total": "1400.00", "tax_total": "193.12",
-        "amount_paid": "455.00", "balance": "945.00",
+        "count": 2, "total": "700.00", "tax_total": "96.56",
+        "amount_paid": "455.00", "balance": "245.00",
     }
 
 
@@ -445,7 +446,7 @@ def test_filtro_por_dia_local(app, admin, new_sale):
     """Una venta a las 23:30 de CDMX cuenta ese día aunque en UTC ya sea el siguiente."""
     from datetime import datetime, timezone
 
-    sale = new_sale()["sale"]
+    sale = new_sale(method="manual")["sale"]
     with app.app_context():
         db.session.get(Pedido, sale["id"]).fechapedido = datetime(2026, 12, 2, 5, 30, tzinfo=timezone.utc)
         db.session.commit()
@@ -454,7 +455,7 @@ def test_filtro_por_dia_local(app, admin, new_sale):
 
 
 def test_estado_operativo(admin, new_sale):
-    sale = new_sale()["sale"]
+    sale = new_sale(method="manual")["sale"]
     response = admin.patch(f"/api/sales/{sale['id']}/status", json={"status": "listo"})
     assert response.status_code == 200 and response.get_json()["order_status"] == "Listo"
     assert admin.get("/api/sales?order_status=Listo").get_json()["total"] == 1

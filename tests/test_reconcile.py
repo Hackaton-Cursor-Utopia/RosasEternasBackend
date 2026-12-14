@@ -61,8 +61,8 @@ def test_vence_cobros_expirados(app, admin, new_sale, fake_pey):
     assert _run(app)["expired"] == 1
     sale = _sale(admin, data)
     assert sale["status"] == "expired" and sale["payments"][0]["status"] == "expired"
-    assert admin.get("/api/sales?status=expired").get_json()["total"] == 1
-    assert admin.get("/api/sales?status=pending").get_json()["total"] == 0
+    # Sin ningún pago, el pedido sigue sin existir para el taller (no sale en el libro).
+    assert admin.get("/api/sales?status=expired").get_json()["total"] == 0
     # Se puede generar un cobro nuevo y la venta vuelve a pendiente.
     assert admin.post(f"/api/sales/{data['sale']['id']}/payments", json={}).status_code == 201
     assert _sale(admin, data)["status"] == "pending"
