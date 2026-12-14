@@ -79,8 +79,8 @@ def test_pago_marca_la_venta_como_pagada(app, admin, new_sale, send_webhook):
         assert (event.resultado, event.ridpago) == ("Procesado", payment["id"])
         assert event.tipoevento == "codi.qr.payment_received" and event.procesadoen
         # La CLABE del pagador no se guarda completa.
-        assert event.payload["metadata"]["clabe"] == "**************5713"
-        assert "012180015826225713" not in json.dumps(event.payload)
+        assert event.payload["metadata"]["clabe"] == "**************0001"
+        assert "999180000000000001" not in json.dumps(event.payload)
 
 
 def test_monto_distinto_marca_revisar(app, admin, new_sale, send_webhook):
@@ -133,11 +133,11 @@ def test_sin_coincidencia_responde_200_y_alerta(app, send_webhook):
 
 @pytest.mark.parametrize("event_type", ["codi.ping", "bank.account.updated", "payment_link.status_updated"])
 def test_otros_eventos_se_guardan_y_se_ignoran(app, send_webhook, event_type):
-    response = send_webhook({"type": event_type, "clabe": "012180015826225713"})
+    response = send_webhook({"type": event_type, "clabe": "999180000000000001"})
     assert response.get_json()["result"] == "ignored"
     with app.app_context():
         event = db.session.scalar(select(WebhookEvento))
-        assert event.resultado is None and event.payload["clabe"].endswith("5713")
+        assert event.resultado is None and event.payload["clabe"].endswith("0001")
         assert event.payload["clabe"].startswith("*")
 
 

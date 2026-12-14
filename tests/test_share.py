@@ -170,3 +170,10 @@ def test_descarga_respeta_tope_de_tamano(monkeypatch):
 
     monkeypatch.setattr(share.requests, "get", lambda *a, **k: Fake())
     assert share._download(R2) is None
+
+
+def test_privacidad_se_sirve_como_ruta_de_la_tienda_con_su_titulo(app):
+    meta = share.page_meta("privacidad", {}, "https://tienda.example")
+    assert meta["title"] == share.PRIVACY_TITLE
+    assert meta["url"] == "https://tienda.example/privacidad"
+    assert "ARCO" in meta["description"]

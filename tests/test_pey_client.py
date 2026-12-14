@@ -47,7 +47,7 @@ def http(monkeypatch, app):
 def _qr(amount="0.01", **kwargs):
     options = {"num_ref": 1234, "expiration_seconds": 900, "metadata": {"saleId": 1234, "paymentId": 7}}
     options.update(kwargs)
-    return pey_client.create_qr(Decimal(amount), "Rosas Eternas #1234", **options)
+    return pey_client.create_qr(Decimal(amount), "Dulce Eternidad #1234", **options)
 
 
 QR_OK = _Response(201, {"id": "35f8361d2b", "qrString": '{"TYP":20, "x": 1}', "qrImage": None})
@@ -66,7 +66,7 @@ def test_crear_qr_segun_documentacion(app, http):
     body = json.loads(raw)
     assert body == {
         "amount": 350.1,
-        "concept": "Rosas Eternas #1234",
+        "concept": "Dulce Eternidad #1234",
         "expiration": 900,
         "numRef": "1234",
         "metadata": {"saleId": "1234", "paymentId": "7"},
@@ -101,7 +101,7 @@ def test_montos_invalidos(http, amount):
 def test_push_segun_documentacion(http):
     http.replies = [_Response(200, {"transactionId": "01TX", "codiId": "1" * 20})]
     result = pey_client.create_push(
-        Decimal("0.01"), "Rosas Eternas #1", "5512345678", num_ref=1, expiration_seconds=360
+        Decimal("0.01"), "Dulce Eternidad #1", "5512345678", num_ref=1, expiration_seconds=360
     )
     body = json.loads(http.calls[0]["data"])
     assert http.calls[0]["url"].endswith("/codi/pn")
@@ -260,14 +260,14 @@ def test_notice_desde_transaccion():
     [(200, True, "OK"), (401, False, "401"), (429, False, "429"), (503, False, "503")],
 )
 def test_check_api_key(http, status, ok, fragment):
-    http.replies = [_Response(status, {"items": [{"metadata": {"clabe": "012180015826225713"}}]})]
+    http.replies = [_Response(status, {"items": [{"metadata": {"clabe": "999180000000000001"}}]})]
     result = pey_client.check_api_key()
     assert (result.ok, result.status) == (ok, status) and fragment in result.message
     assert [c["method"] for c in http.calls] == ["GET"]
 
 
 def test_cli_pey_check_ok_sin_mostrar_secretos(app, http):
-    http.replies = [_Response(200, {"items": [{"metadata": {"clabe": "012180015826225713"}}]})]
+    http.replies = [_Response(200, {"items": [{"metadata": {"clabe": "999180000000000001"}}]})]
     result = app.test_cli_runner().invoke(args=["pey-check"])
     assert result.exit_code == 0, result.output
     assert "200" in result.output and "OK" in result.output

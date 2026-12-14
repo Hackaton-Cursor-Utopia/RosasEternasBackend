@@ -18,7 +18,11 @@ CUSTOMER = {"name": "Ana López", "phone": "5598765432"}
 
 
 def _order(client, product_id, **body):
-    payload = {"items": [{"product_id": product_id, "qty": 1}], "customer": CUSTOMER}
+    payload = {
+        "items": [{"product_id": product_id, "qty": 1}],
+        "customer": CUSTOMER,
+        "acepta_privacidad": True,
+    }
     payload.update(body)
     return client.post(ORDERS, json=payload)
 
@@ -223,11 +227,13 @@ def test_tope_diario_de_push_por_ip(app, client, make_product, fake_pey):
     app.config["SHOP_PUSH_PER_IP_DAILY"] = 2
     for number in range(2):  # teléfonos distintos desde la misma conexión
         body = {"items": [{"product_id": product_id, "qty": 1}],
-                "customer": {"name": "Ana", "phone": f"559876543{number}"}, "pay_method": "push"}
+                "customer": {"name": "Ana", "phone": f"559876543{number}"}, "pay_method": "push",
+                "acepta_privacidad": True}
         assert client.post(ORDERS, json=body).status_code == 201
         limiter.reset()
     body = {"items": [{"product_id": product_id, "qty": 1}],
-            "customer": {"name": "Ana", "phone": "5598765439"}, "pay_method": "push"}
+            "customer": {"name": "Ana", "phone": "5598765439"}, "pay_method": "push",
+            "acepta_privacidad": True}
     response = client.post(ORDERS, json=body)
     assert response.status_code == 429 and "conexión" in response.get_json()["error"]
     assert len(fake_pey.push_calls) == 2
@@ -267,6 +273,7 @@ def test_ramo_personalizado_con_extras_envio_y_dedicatoria(admin, client, fake_p
             "customer": CUSTOMER,
             "delivery": {"type": "delivery", "address": {
                 "street": "Amsterdam 88", "neighborhood": "Condesa", "postal_code": "06100"}},
+            "acepta_privacidad": True,
         },
     )
     assert response.status_code == 201, response.get_json()
@@ -361,3 +368,30 @@ def test_cotizacion_tiene_limite(client, make_product):
     body = {"items": [{"product_id": make_product()}]}
     statuses = [client.post(QUOTE, json=body).status_code for _ in range(61)]
     assert statuses == [200] * 60 + [429]
+
+
+# --- aviso de privacidad ------------------------------------------------------
+@pytest.mark.parametrize("valor", [None, False, "no", 0], ids=["ausente", "falso", "texto", "cero"])
+def test_pedido_sin_aceptar_privacidad_400(app, client, make_product, fake_pey, valor):
+    body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": CUSTOMER}
+    if valor is not None:
+        body["acepta_privacidad"] = valor
+    response = client.post(ORDERS, json=body)
+    assert response.status_code == 400, response.get_json()
+    data = response.get_json()
+    assert "aviso de privacidad" in data["error"] and data["code"] == "VALIDATION_ERROR"
+    assert "acepta_privacidad" in data["details"]["fields"]
+    assert _count(app, Pedido) == 0 and not fake_pey.qr_calls and not fake_pey.push_calls
+
+
+def test_pedido_aceptando_privacidad_201(client, make_product, fake_pey):
+    assert _order(client, make_product()).status_code == 201
+
+
+def test_el_punto_de_venta_no_pide_aviso_de_privacidad(admin, make_product, fake_pey):
+    body = {
+        "items": [{"product_id": make_product(), "qty": 1}],
+        "customer": CUSTOMER,
+        "charge": {"method": "qr"},
+    }
+    assert admin.post("/api/sales", json=body).status_code == 201

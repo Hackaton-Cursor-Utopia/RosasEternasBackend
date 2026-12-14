@@ -25,7 +25,7 @@ from .products import final_price
 
 
 def concept_for(product_name: str) -> str:
-    return f"Rosas Eternas {product_name}"[: pey_client.CONCEPT_MAX]
+    return f"Dulce Eternidad {product_name}"[: pey_client.CONCEPT_MAX]
 
 
 def create_printable_qr(product_id: int, *, force_new: bool = False) -> tuple[QRImprimible, bool]:

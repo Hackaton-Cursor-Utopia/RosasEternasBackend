@@ -1,4 +1,4 @@
-"""Almacenamiento de imágenes de Rosas Eternas en Cloudflare R2.
+"""Almacenamiento de imágenes de Dulce Eternidad en Cloudflare R2.
 
 R2 es compatible con la API de S3, así que se usa boto3.
 

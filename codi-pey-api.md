@@ -6,7 +6,7 @@ description: Usar al integrar, depurar o consultar la API de pey para cobros CoD
 # API CoDi de pey
 
 Fuente: documentación de pey entregada por el equipo (versión indicada: 2026-10-20).
-Docs oficiales: https://docs.pey.mx · Portal: https://portal.pey.mx · Contacto: Ramón Orraca (ramon@pey.mx)
+Docs oficiales: https://docs.pey.mx · Portal: https://portal.pey.mx
 
 ## Reglas al usar esta skill
 
@@ -42,8 +42,8 @@ Registrar una cuenta bancaria ante Banxico tarda **hasta 5 días hábiles**.
 
 ### Cuenta de pruebas (activa de inmediato)
 
-- CLABE: `012180015826225713`
-- Nombre: `Ramón Orraca Lascurain`
+- CLABE: `999180000000000001`
+- Nombre: `Cuenta Ficticia de Prueba`
 
 > **ADVERTENCIA:** es la cuenta de un tercero y **los pagos enviados a ella no se devuelven**. Usarla solo para pruebas con montos como `0.01` MXN. Antes de vender de verdad, cambiar a la cuenta propia del negocio y verificar que esté activa (revisar la cuenta vinculada a la API key y cualquier `bankAccountId` configurado).
 

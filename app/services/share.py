@@ -27,6 +27,11 @@ SHOP_TITLE = "Dulce Eternidad · Rosas eternas hechas a mano en CDMX"
 SHOP_DESCRIPTION = (
     "Ramos de rosas eternas hechos a mano en CDMX. Elige tu ramo y paga fácil con CoDi."
 )
+PRIVACY_TITLE = "Aviso de privacidad · Dulce Eternidad"
+PRIVACY_DESCRIPTION = (
+    "Qué datos personales pedimos al comprar, para qué los usamos, con quién los compartimos "
+    "y cómo ejercer tus derechos ARCO."
+)
 FAVORITES_TITLE = "Mis ramos favoritos · Dulce Eternidad"
 TAGLINE = "Dulce Eternidad · Rosas eternas CDMX"
 MAX_FAVORITES = 12
@@ -102,6 +107,8 @@ def page_meta(path: str, args, origin: str) -> dict:
             "image": f"{origin}/api/shop/share/ramo/{product.ridproducto}.jpg",
             "image_alt": f"{product.nombreramo} · {SITE_NAME}",
         }
+    if clean == "/privacidad":
+        return {**shop_meta, "title": PRIVACY_TITLE, "description": PRIVACY_DESCRIPTION}
     if clean == "/favoritos":
         products = shop.catalog_products_by_ids(parse_ids(args.get("ramos")))
         if not products:

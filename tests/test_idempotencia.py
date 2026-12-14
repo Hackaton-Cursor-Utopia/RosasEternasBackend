@@ -129,7 +129,8 @@ def test_qr_imprimible_con_clave(app, admin, make_product, fake_pey):
 
 
 def test_pedido_de_la_tienda_con_clave(app, client, make_product, fake_pey):
-    body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": {"name": "Ana", "phone": "5598765432"}}
+    body = {"items": [{"product_id": make_product(), "qty": 1}], "customer": {"name": "Ana", "phone": "5598765432"},
+            "acepta_privacidad": True}
     headers = key()
     first = client.post("/api/shop/orders", json=body, headers=headers)
     again = client.post("/api/shop/orders", json=body, headers=headers)
@@ -141,7 +142,8 @@ def test_pedido_de_la_tienda_con_clave(app, client, make_product, fake_pey):
 def test_pedido_de_la_tienda_con_push_repetido_devuelve_lo_mismo(app, client, make_product, fake_pey):
     """Con clave, el reintento de la tienda no es un 429: recibe su pedido otra vez."""
     body = {"items": [{"product_id": make_product(), "qty": 1}],
-            "customer": {"name": "Ana", "phone": "5598765432"}, "pay_method": "push"}
+            "customer": {"name": "Ana", "phone": "5598765432"}, "pay_method": "push",
+            "acepta_privacidad": True}
     headers = key()
     first = client.post("/api/shop/orders", json=body, headers=headers)
     again = client.post("/api/shop/orders", json=body, headers=headers)

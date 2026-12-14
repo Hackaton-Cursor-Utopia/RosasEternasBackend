@@ -56,6 +56,8 @@ class ShopOrderIn(BaseModel):
     payment_plan: Literal["full", "deposit"] = "full"
     expected_total: Decimal | None = None
     notes: str = Field(default="", max_length=500)
+    # Aceptación del aviso de privacidad (casilla del checkout). Sin ella no se cobra.
+    acepta_privacidad: bool = False
 
 
 class ShopRetryIn(BaseModel):
@@ -161,6 +163,7 @@ def quote():
 @idempotent
 def create_order():
     data = parse_body(ShopOrderIn)
+    shop.check_privacy(data.acepta_privacidad)
     shop.check_plan(data.payment_plan)
     body = {
         "payment_plan": data.payment_plan,

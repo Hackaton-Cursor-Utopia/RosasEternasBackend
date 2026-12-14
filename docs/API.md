@@ -236,7 +236,7 @@ Respuesta (extracto de un anticipo de $210 ya pagado):
                "codi_qr_id": "…", "qr_string": null, "expires_at": "2026-11-30T07:44:50Z",
                "pey_transaction_id": "01…", "tracking_key": "0192191042", "paid_at": "2026-11-30T07:29:50Z",
                "counted": true, "review_reason": null, "review_resolution": null}],
- "delivery": {"type": "pickup", "branch": {"id": 1, "name": "Atelier Coyoacán (Matriz)"}, "address": null, "scheduled_at": null},
+ "delivery": {"type": "pickup", "branch": {"id": 1, "name": "Local Dulce Eternidad (UPIICSA)"}, "address": null, "scheduled_at": null},
  "stock_committed_at": "2026-11-30T07:29:50Z", "settled_at": null, "cancelled_at": null, "cancel_reason": null}
 ```
 
@@ -269,7 +269,7 @@ CSV `by=payment` (una fila por pago recibido; **para sumar, filtrar `estatus = P
 
 ```
 fecha,folio,tipo_cobro,concepto,subtotal,iva,total,metodo,id_transaccion,estatus,clave_rastreo,venta_id,canal_cobro,cliente,estatus_venta,monto_esperado
-2026-11-30,DE-261130-5653B,Anticipo,Rosas Eternas #1,181.03,28.97,210.00,CoDi,01…,Pagado,0192191042,1,QR,Laura Pérez,Pendiente,210.00
+2026-11-30,DE-261130-5653B,Anticipo,Dulce Eternidad #1,181.03,28.97,210.00,CoDi,01…,Pagado,0192191042,1,QR,Laura Pérez,Pendiente,210.00
 ```
 
 ### Clientes y saldos
@@ -376,7 +376,7 @@ en el resto. Sonar una vez por `id` y reconocer al cerrar.
 pendiente y vigente; si no, 409 `SALE_NOT_PAYABLE`):
 
 ```json
-{"payment_id": 1, "sale_id": 1, "folio": "DE-261130-5653B", "concept": "Rosas Eternas #1",
+{"payment_id": 1, "sale_id": 1, "folio": "DE-261130-5653B", "concept": "Dulce Eternidad #1",
  "kind": "deposit", "amount": "210.00", "sale_total": "700.00", "balance": "700.00",
  "qr_string": "{\"TYP\":20, …}", "expires_at": "2026-11-30T07:44:50Z",
  "customer_name": "Laura Pérez", "items": [{"name": "Ramo Café Toffee", "qty": 2}],

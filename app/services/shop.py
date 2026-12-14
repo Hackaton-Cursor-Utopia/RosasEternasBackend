@@ -59,6 +59,15 @@ def check_plan(plan: str) -> None:
         )
 
 
+def check_privacy(accepted: bool) -> None:
+    """La tienda pide datos personales: sin aceptar el aviso de privacidad no se crea el pedido."""
+    if accepted is not True:
+        raise AppError(
+            "Para continuar debes aceptar el aviso de privacidad.",
+            details={"fields": {"acepta_privacidad": "Debes aceptar el aviso de privacidad."}},
+        )
+
+
 def create_shop_order(data, *, folio: str | None = None):
     """`data` es un SaleCreateIn ya armado por el blueprint (sin precios del cliente)."""
     check_plan(data.payment_plan)

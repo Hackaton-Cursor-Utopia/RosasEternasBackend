@@ -47,9 +47,9 @@ erDiagram
 
     Sucursales {
         int RIDSucursal PK "NUEVO"
-        string Nombre "Atelier Coyoacan"
+        string Nombre "Local Dulce Eternidad (UPIICSA)"
         string Direccion
-        string Horario "11:00 AM - 7:00 PM"
+        string Horario "NULL: se confirma por WhatsApp"
         boolean PuntoRecoleccion
         boolean Activo
     }
@@ -219,7 +219,7 @@ erDiagram
         enum MetodoPago "CAMBIO: CoDi, Efectivo, Transferencia"
         enum CanalCobro "NUEVO: QR, Push, QRImprimible, Manual"
         string ReferenciaPago "HBE-261122-7K3Q"
-        string Concepto "NUEVO: Rosas Eternas #123"
+        string Concepto "NUEVO: Dulce Eternidad #123"
         string CodiQrId UK "NUEVO"
         datetime VenceEn "NUEVO"
         string TelefonoPush "NUEVO"

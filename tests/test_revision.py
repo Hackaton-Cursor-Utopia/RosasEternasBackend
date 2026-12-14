@@ -100,7 +100,11 @@ def test_estado_de_la_tienda_no_revela_el_nombre(app, client, make_product, fake
     _owner(app)
     created = client.post(
         "/api/shop/orders",
-        json={"items": [{"product_id": make_product()}], "customer": {"name": "Intruso", "phone": phone}},
+        json={
+            "items": [{"product_id": make_product()}],
+            "customer": {"name": "Intruso", "phone": phone},
+            "acepta_privacidad": True,
+        },
     )
     assert created.status_code == 201
     for response in (created, client.get(f"/api/shop/orders/{created.get_json()['order_token']}")):
@@ -329,6 +333,7 @@ def test_doble_envio_en_la_tienda(app, client, make_product, fake_pey):
         "items": [{"product_id": make_product(stock=20)}],
         "customer": {"name": "Ana", "phone": "5598765432"},
         "pay_method": "push",
+        "acepta_privacidad": True,
     }
     assert client.post("/api/shop/orders", json=body).status_code == 201
     again = client.post("/api/shop/orders", json=body)
@@ -636,7 +641,12 @@ def test_un_pedido_web_no_es_doble_envio_del_punto_de_venta(app, admin, client, 
     body = _push_sale(make_product(stock=20))
     web = client.post(
         "/api/shop/orders",
-        json={"items": body["items"], "customer": body["customer"], "pay_method": "push"},
+        json={
+            "items": body["items"],
+            "customer": body["customer"],
+            "pay_method": "push",
+            "acepta_privacidad": True,
+        },
     )
     assert web.status_code == 201
     pos = admin.post("/api/sales", json=body)
@@ -686,7 +696,11 @@ def test_venta_liquidada_no_reutiliza_ni_muestra_cobros(app, admin, client, new_
 def test_la_tienda_no_muestra_un_cobro_que_ya_no_cabe(app, admin, client, make_product, fake_pey):
     created = client.post(
         "/api/shop/orders",
-        json={"items": [{"product_id": make_product()}], "customer": {"name": "Ana", "phone": "5598765432"}},
+        json={
+            "items": [{"product_id": make_product()}],
+            "customer": {"name": "Ana", "phone": "5598765432"},
+            "acepta_privacidad": True,
+        },
     ).get_json()  # total $350
     url = f"/api/sales/{created['order_number']}/payments"
     partial = admin.post(url, json={"method": "qr", "amount": "100.00"}).get_json()["payment"]["id"]

@@ -59,7 +59,7 @@ def test_qr_se_crea_con_los_datos_del_cobro(app, new_sale, fake_pey):
     call = fake_pey.qr_calls[0]
     assert call["amount"] == Decimal("700.00")
     assert call["num_ref"] == sale["id"] and payment["num_ref"] == str(sale["id"])
-    assert call["concept"] == f"Rosas Eternas #{sale['id']}" and len(call["concept"]) <= 40
+    assert call["concept"] == f"Dulce Eternidad #{sale['id']}" and len(call["concept"]) <= 40
     assert call["expiration_seconds"] == 15 * 60
     assert call["metadata"] == {"saleId": sale["id"], "paymentId": payment["id"], "folio": sale["folio"]}
     assert payment["codi_qr_id"] == call["id"] and payment["qr_string"].startswith('{"TYP"')

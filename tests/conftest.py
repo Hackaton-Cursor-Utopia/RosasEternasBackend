@@ -102,7 +102,10 @@ def seed_base() -> None:
         ("RidSujetoMostrador", str(walk_in.ridsujeto)),
     ):
         db.session.add(ConfiguracionNegocio(clave=key, valor=value))
-    db.session.add(Sucursal(nombre="Atelier Coyoacán (Matriz)", direccion="Av. Francisco Sosa #124"))
+    db.session.add(Sucursal(
+        nombre="Local Dulce Eternidad (UPIICSA)",
+        direccion="Av. Té 950, Col. Granjas México, Iztacalco, C.P. 08400",
+    ))
     catalogs = {
         "Ocasiones": [("san-valentin", "San Valentín", {}), ("navidad", "Navidad", {})],
         "Colecciones": [("clasicos", "Clásicos Eternos", {})],
@@ -331,13 +334,13 @@ def qr_event(*, amount, tx: str, qr_id: str, sale_id: int | None = None, payment
         "amount": float(amount),
         "apiKeyId": "01M3QMMR6X9CBVDY1SF3G8QWNW",
         "codiQrId": qr_id,
-        "concept": "Rosas Eternas",
+        "concept": "Dulce Eternidad",
         "datePaid": int(datetime.now(timezone.utc).timestamp()),
         "numRef": str(sale_id or 0),
         "transactionId": tx,
         "metadata": {
             "trackingKey": "0192191042",
-            "clabe": "012180015826225713",
+            "clabe": "999180000000000001",
             "externalMetadata": external,
         },
     }

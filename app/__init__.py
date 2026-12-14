@@ -1,4 +1,4 @@
-"""Application factory de Rosas Eternas."""
+"""Application factory de Dulce Eternidad."""
 
 from __future__ import annotations
 

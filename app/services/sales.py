@@ -92,7 +92,7 @@ def default_branch() -> Sucursal:
 
 
 def resolve_branch(ref) -> Sucursal:
-    """Por id, o por nombre (el front manda "Atelier Coyoacán (Matriz)")."""
+    """Por id, o por nombre (el front manda "Local Dulce Eternidad (UPIICSA)"; un nombre desconocido o viejo cae en la sucursal por defecto)."""
     if isinstance(ref, int):
         branch = db.session.get(Sucursal, ref)
         if branch is None or not branch.activo:

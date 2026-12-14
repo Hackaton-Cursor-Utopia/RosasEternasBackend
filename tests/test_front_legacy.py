@@ -21,8 +21,8 @@ def checkout(folio="DE-261201-7K3Q", **changes) -> dict:
     body = {
         "id": "uuid-del-navegador", "folio": folio, "fecha": "1 dic 2026", "clienteNombre": "Ana López",
         "clienteTelefono": "525598765432", "productoNombre": "Ramo Café Toffee", "productoPiezas": 12,
-        "entrega": "recoger", "direccion": "Av. Francisco Sosa #124",
-        "sucursalNombre": "Atelier Coyoacán (Matriz)", "modalidad": "completo",
+        "entrega": "recoger", "direccion": "Av. Té 950, Col. Granjas México, Iztacalco, C.P. 08400",
+        "sucursalNombre": "Local Dulce Eternidad (UPIICSA)", "modalidad": "completo",
         "total": 1, "pagadoHoy": 1, "saldoRestante": 0, "estado": "entregado", "referencia": "HBE-X",
         "estadoPago": "pagado",
     }
@@ -61,7 +61,7 @@ def test_checkout_publico_recalcula_todo(app, client, make_product, fake_pey):
     assert body["folio"].startswith("DE-") and body["folio"] != "DE-261201-7K3Q" and body["total"] == 350
     assert body["pagadoHoy"] == 350 and body["saldoRestante"] == 0  # lo que toca pagar
     assert body["montoPagado"] == 0 and body["estadoPago"] == "pendiente" and body["estado"] == "taller"
-    assert body["clienteTelefono"] == "525598765432" and body["sucursalNombre"].startswith("Atelier Coyoacán")
+    assert body["clienteTelefono"] == "525598765432" and body["sucursalNombre"].startswith("Local Dulce Eternidad")
     assert fake_pey.qr_calls == fake_pey.push_calls == []
     with app.app_context():
         order = db.session.scalar(select(Pedido))
@@ -274,3 +274,13 @@ def test_dos_clics_simultaneos_mandan_una_sola_notificacion(app, client, make_pr
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert list(pool.map(click, range(4))) == [200] * 4
     assert len(fake_pey.push_calls) == 1
+
+
+def test_sucursal_vieja_cae_en_la_sucursal_por_defecto(app, client, make_product, fake_pey):
+    """Un navegador con el nombre anterior ("Atelier Coyoacán") no rompe: usa la sucursal vigente."""
+    make_product()
+    payload = checkout()
+    payload["sucursalNombre"] = "Atelier Coyoacán (Matriz)"
+    response = client.post("/api/pedidos", json=payload)
+    assert response.status_code == 201, response.get_json()
+    assert response.get_json()["sucursalNombre"] == "Local Dulce Eternidad (UPIICSA)"

@@ -486,7 +486,7 @@ Supuestos del ejemplo:
   "payment": {
     "id": 5678, "sale_id": 1234, "kind": "full", "method": "codi_qr", "status": "pending",
     "amount": "1150.00", "amount_received": null,
-    "num_ref": "1234", "concept": "Rosas Eternas #1234",
+    "num_ref": "1234", "concept": "Dulce Eternidad #1234",
     "qr_string": "<cadena CoDi devuelta por pey>",
     "expires_at": "2026-12-01T18:15:00Z",
     "review_reason": null
@@ -633,7 +633,7 @@ Content-Type: application/json
   "timestamp": "2026-12-01T18:03:12Z",
   "data": {
     "transactionId": "txn_...", "trackingKey": "...", "amount": "210.00",
-    "numRef": "1235", "concept": "Rosas Eternas #1235",
+    "numRef": "1235", "concept": "Dulce Eternidad #1235",
     "metadata": { "saleId": 1235, "paymentId": 5679 },
     "datePaid": "2026-12-01T18:03:10Z",
     "qrId": "<¿viene? A CONFIRMAR>"

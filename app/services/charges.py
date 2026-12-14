@@ -34,7 +34,7 @@ def _substitutes_note(ids: list[int]) -> str:
 
 
 def concept_for(order_id: int) -> str:
-    return f"Rosas Eternas #{order_id}"
+    return f"Dulce Eternidad #{order_id}"
 
 
 def expiration_seconds(minutes: int | None) -> int:

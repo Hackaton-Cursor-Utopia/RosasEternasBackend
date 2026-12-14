@@ -37,7 +37,7 @@ def register(app: Flask) -> None:
         try:
             result = pey_client.create_qr(
                 Decimal("0.01"),
-                "Rosas Eternas prueba",
+                "Dulce Eternidad prueba",
                 num_ref=0,  # 0 no corresponde a ninguna venta ni QR imprimible
                 expiration_seconds=app.config["QR_DEFAULT_EXPIRATION_MIN"] * 60,
                 metadata={"smoke": "1"},
